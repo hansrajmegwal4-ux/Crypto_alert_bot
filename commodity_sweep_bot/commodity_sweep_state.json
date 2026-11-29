@@ -1,9 +1,9 @@
 {
-  "date": "2026-11-28",
+  "date": "2026-11-29",
   "trades_today": 1,
   "losses_today": 0,
   "last_alert_ts": {
-    "GOLD": 1795824400
+    "GOLD": 1795910698
   },
   "last_candle_ts": {
     "GOLD": 1795802400
