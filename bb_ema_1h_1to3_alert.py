@@ -33,13 +33,11 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID")
 
 
 # ==========================================
-# 2. एक्सचेंज कनेक्शन (Bybit + KuCoin via ccxt)
+# 2. एक्सचेंज कनेक्शन (KuCoin-Spot via ccxt)
 # ==========================================
 def init_exchanges() -> list[tuple[str, ccxt.Exchange]]:
     exchanges = []
     configs = [
-        ("Bybit-Linear", ccxt.bybit({"enableRateLimit": True, "options": {"defaultType": "linear"}})),
-        ("Bybit-Spot", ccxt.bybit({"enableRateLimit": True, "options": {"defaultType": "spot"}})),
         ("KuCoin-Spot", ccxt.kucoin({"enableRateLimit": True})),
     ]
     for label, ex in configs:
@@ -258,7 +256,7 @@ def format_alert(symbol: str, sig: dict, source_label: str) -> str:
 def run_bot_once() -> None:
     exchanges = init_exchanges()
     if not exchanges:
-        raise RuntimeError("Bybit या KuCoin किसी से भी कनेक्शन नहीं बन सका।")
+        raise RuntimeError("KuCoin-Spot से कनेक्शन नहीं बन सका।")
 
     state = load_state()
     fetched_count = 0
@@ -267,7 +265,7 @@ def run_bot_once() -> None:
         try:
             ohlcv, source_label = fetch_symbol_ohlcv(symbol, exchanges)
             if not ohlcv:
-                print(f"[Not Available] {symbol} (Bybit/KuCoin पर उपलब्ध नहीं)")
+                print(f"[Not Available] {symbol} (KuCoin-Spot पर उपलब्ध नहीं)")
                 continue
 
             fetched_count += 1
@@ -298,5 +296,5 @@ def run_bot_once() -> None:
 
 
 if __name__ == "__main__":
-    print("1H BB(20,2) + 9/20 EMA (5 Coins | 2.5 Spike Filter | 8x | 1:3) Bot शुरू हो रहा है...")
+    print("1H BB(20,2) + 9/20 EMA (5 Coins | KuCoin-Spot | 2.5 Spike | 8x | 1:3) Bot शुरू हो रहा है...")
     run_bot_once()
