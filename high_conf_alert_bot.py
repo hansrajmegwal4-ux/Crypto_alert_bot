@@ -34,10 +34,9 @@ SYMBOLS = [
     "LINK/USDT",
 ]
 
-# Binance से डेटा लेने के लिए (यदि ब्लॉक हो तो 'kucoin' कर दें)
-exchange = ccxt.binance({
+# GitHub Actions पर Binance 451 ब्लॉक होने के कारण KuCoin का उपयोग
+exchange = ccxt.kucoin({
     "enableRateLimit": True,
-    "options": {"defaultType": "future"}
 })
 
 # ==========================================
