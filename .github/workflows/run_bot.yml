@@ -45,12 +45,3 @@ jobs:
             git commit -m "Stop repeat notifications"
             git push
           fi
-```[span_4](start_span)[span_4](end_span)[span_5](start_span)[span_5](end_span)
-
-### कॉपी-पेस्ट करने का तरीका
-
-1. `.github/workflows/run_bot.yml` फ़ाइल में ऊपर दाईं ओर **Edit (पेंसिल आइकन)** पर टैप करें[span_6](start_span)[span_6](end_span)[span_7](start_span)[span_7](end_span)[span_8](start_span)[span_8](end_span)।
-2. मौजूदा सारा कोड सेलेक्ट करके डिलीट करें और ऊपर दिया गया YAML कोड पेस्ट करें।
-3. **Commit changes...** > **Commit changes** पर टैप करके सेव कर दें।
-
-यदि आप `sweep_bot_v2.py` के बदले किसी दूसरी `.py` फ़ाइल को इस वर्कफ़्लो में चलाना चाहते हैं, तो उस फ़ाइल का नाम बता दें—मैं उसे भी इसमें जोड़ दूँगा[span_9](start_span)[span_9](end_span)[span_10](start_span)[span_10](end_span)[span_11](start_span)[span_11](end_span)[span_12](start_span)[span_12](end_span)।
