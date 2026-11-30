@@ -48,12 +48,8 @@ MAX_STATE_AGE_SECONDS = 60 * 60 * 24 * 3
 
 SYMBOLS = [
     "BTC/USDT",
-    "ETH/USDT",
     "SOL/USDT",
     "BNB/USDT",
-    "XRP/USDT",
-    "AVAX/USDT",
-    "LINK/USDT",
 ]
 
 exchange = ccxt.kucoin({
