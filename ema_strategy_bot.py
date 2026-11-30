@@ -435,3 +435,20 @@ def open_ema_paper_trade(state: dict, symbol: str, setup: dict) -> float:
         return balance
 
     if balance < MARGIN_PER_TRADE:
+    if balance < MARGIN_PER_TRADE:
+        print(f"[{symbol}] Insufficient paper balance (${balance:.2f})")
+        return balance
+
+    open_positions[symbol] = {
+        "strategy": STRATEGY_NAME,
+        "symbol": symbol,
+        "side": setup["side"],
+        "entry_price": float(setup["entry"]),
+        "stop_loss": float(setup["stop_loss"]),
+        "target_1": float(setup["target_1"]),
+        "target_2": float(setup["target_2"]),
+        "margin_usd": MARGIN_PER_TRADE,
+        "leverage": LEVERAGE,
+        "opened_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+    }
+    return balance
