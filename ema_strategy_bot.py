@@ -21,9 +21,8 @@ HEADER_NAME = "हंसराज मेघवाल"
 
 # 50 USDT कॉइन्स की Watchlist
 SYMBOLS = [
-     "ETHUSDT", "BNBUSDT", "XRPUSDT",
-    "DOGEUSDT",
-    "SUIUSDT",
+     "ETHUSDT", "XRPUSDT",
+    
 ]
 TIMEFRAME = "1h"
 
