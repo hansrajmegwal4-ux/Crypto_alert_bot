@@ -6,5 +6,7 @@
   "last_candle_ts": {},
   "stand_down_sent": false,
   "last_caution_note": "",
-  "startup_test_sent": false
+  "startup_test_sent": false,
+  "paper_balance_inr": 100000.0,
+  "open_positions": {}
 }
