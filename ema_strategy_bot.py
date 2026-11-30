@@ -435,7 +435,6 @@ def open_ema_paper_trade(state: dict, symbol: str, setup: dict) -> float:
         return balance
 
     if balance < MARGIN_PER_TRADE:
-    if balance < MARGIN_PER_TRADE:
         print(f"[{symbol}] Insufficient paper balance (${balance:.2f})")
         return balance
 
@@ -452,3 +451,159 @@ def open_ema_paper_trade(state: dict, symbol: str, setup: dict) -> float:
         "opened_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
     }
     return balance
+
+
+def check_ema_paper_trades(state: dict) -> None:
+    open_positions = state.get("open_positions", {})
+    if not open_positions:
+        return
+
+    balance = float(state.get("balance", INITIAL_BALANCE))
+    closed_symbols = []
+
+    for symbol, pos in open_positions.items():
+        try:
+            df = fetch_ohlcv_df(symbol, TIMEFRAME, limit=5)
+            latest = df.iloc[-1]
+            high_p = float(latest["high"])
+            low_p = float(latest["low"])
+        except Exception as e:
+            print(f"[{symbol}] Open paper trade price fetch error: {e}")
+            continue
+
+        side = pos["side"]
+        entry = float(pos["entry_price"])
+        sl = float(pos["stop_loss"])
+        t1 = float(pos.get("target_1", entry))
+        t2 = float(pos["target_2"])
+        margin = float(pos.get("margin_usd", MARGIN_PER_TRADE))
+        lev = float(pos.get("leverage", LEVERAGE))
+        notional = margin * lev
+        qty = notional / entry
+
+        exit_price = None
+        exit_reason = None
+
+        if side == "LONG":
+            if low_p <= sl:
+                exit_price = sl
+                exit_reason = "STOP_LOSS"
+            elif high_p >= t2:
+                exit_price = t2
+                exit_reason = "TAKE_PROFIT"
+        else:
+            if high_p >= sl:
+                exit_price = sl
+                exit_reason = "STOP_LOSS"
+            elif low_p <= t2:
+                exit_price = t2
+                exit_reason = "TAKE_PROFIT"
+
+        if exit_reason is not None:
+            if side == "LONG":
+                gross_pnl = (exit_price - entry) * qty
+            else:
+                gross_pnl = (entry - exit_price) * qty
+
+            fee = (notional + (exit_price * qty)) * FEE_RATE
+            net_pnl = gross_pnl - fee
+            balance = round(balance + net_pnl, 2)
+            closed_symbols.append(symbol)
+
+            now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            append_trade_log({
+                "closed_at_utc": now_str,
+                "strategy": STRATEGY_NAME,
+                "symbol": format_pair_name(symbol),
+                "side": side,
+                "entry_price": round(entry, 6),
+                "stop_loss": round(sl, 6),
+                "target_1": round(t1, 6),
+                "target_2": round(t2, 6),
+                "exit_price": round(exit_price, 6),
+                "exit_reason": exit_reason,
+                "margin_usd": margin,
+                "leverage": lev,
+                "gross_pnl_usd": round(gross_pnl, 2),
+                "fee_usd": round(fee, 2),
+                "net_pnl_usd": round(net_pnl, 2),
+                "balance_after_usd": balance,
+            })
+
+            emoji = "✅" if net_pnl >= 0 else "🛑"
+            status_text = (
+                "टारगेट (Target 2) हिट"
+                if exit_reason == "TAKE_PROFIT"
+                else "स्टॉप लॉस (SL) हिट"
+            )
+            close_msg = (
+                f"<b>{HEADER_NAME}</b>\n"
+                f"🚨 <b>EMA PAPER TRADE CLOSED</b> 🚨\n"
+                f"📌 स्थिति: <b>{status_text}</b>\n"
+                f"🪙 <b>Coin Pair:</b> <code>{format_pair_name(symbol)}</code> ({side} | {int(lev)}x)\n"
+                f"🎯 <b>Entry:</b> <code>{entry:.4f}</code>\n"
+                f"🏁 <b>Exit:</b> <code>{exit_price:.4f}</code>\n"
+                f"💰 <b>Net PnL:</b> <b>${net_pnl:+.2f}</b> (Fees: ${fee:.2f})\n"
+                f"💼 <b>EMA Paper Balance:</b> <b>${balance:.2f}</b>\n"
+                f"🕒 {now_str}"
+            )
+            send_telegram_alert(close_msg)
+
+    for sym in closed_symbols:
+        del open_positions[sym]
+
+    state["balance"] = balance
+
+
+def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
+    pair = format_pair_name(symbol)
+    return (
+        f"<b>{HEADER_NAME}</b>\n"
+        f"🚨 <b>NEW 9/20 EMA TRADING ALERT</b> 🚨\n"
+        f"🪙 <b>Coin Pair:</b> <code>{pair}</code>\n"
+        f"⏱️ <b>Timeframe:</b> <code>{TIMEFRAME.upper()}</code>\n"
+        f"⚡ <b>Direction:</b> {setup['direction_badge']}\n"
+        f"🕒 <b>Candle:</b> <code>{setup['candle_time']}</code>\n"
+        f"📊 <b>EMA Levels:</b>\n"
+        f"• 9 EMA: <code>{setup['ema_9']:.4f}</code>\n"
+        f"• 20 EMA: <code>{setup['ema_20']:.4f}</code>\n"
+        f"🎯 <b>Entry Price:</b> <code>{setup['entry']:.4f}</code>\n"
+        f"🛑 <b>Stop Loss:</b> <code>{setup['stop_loss']:.4f}</code>\n"
+        f"🎯 <b>Take Profit Targets:</b>\n"
+        f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
+        f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
+        f"💼 <b>Paper Trade:</b> Opened (${MARGIN_PER_TRADE:.0f} @ {int(LEVERAGE)}x | Bal: ${paper_bal:.2f})\n"
+        f"📉 <b>Trail/Exit Rule:</b> Close beyond 20 EMA (<code>{setup['trail_exit']:.4f}</code>)"
+    )
+
+
+def run_once() -> None:
+    state = load_state()
+    check_ema_paper_trades(state)
+
+    for symbol in SYMBOLS:
+        try:
+            df = fetch_ohlcv_df(symbol, TIMEFRAME, limit=120)
+            setup = analyze_strategy(df)
+            if setup:
+                candle_time = setup["candle_time"]
+                side = setup["side"]
+                if is_already_sent(state, symbol, side, TIMEFRAME, candle_time):
+                    print(f"[{symbol}] Duplicate skipped for {side} ({candle_time})")
+                    continue
+
+                paper_bal = open_ema_paper_trade(state, symbol, setup)
+                sent = send_telegram_alert(format_alert(symbol, setup, paper_bal))
+                if not sent:
+                    print(f"[{symbol}] Telegram send failed.")
+            else:
+                print(f"[{symbol}] No setup matched.")
+        except Exception as e:
+            print(f"[{symbol}] Error: {e}")
+        time.sleep(0.25)
+
+    save_state(state)
+
+
+if __name__ == "__main__":
+    run_once()
