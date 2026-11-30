@@ -41,12 +41,13 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python high_conf_alert_bot.py
 
-      - name: Stop repeat notifications
+      - name: Save state and paper trades log
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add sent_alerts.json high_conf_state.json commodity_sweep_bot/commodity_sweep_state.json || true
+          git add sent_alerts.json high_conf_state.json paper_trades_log.csv commodity_sweep_bot/commodity_sweep_state.json || true
           if ! git diff --staged --quiet; then
-            git commit -m "Stop repeat notifications [skip ci]"
+            git commit -m "Stop repeat notifications & save paper trades [skip ci]"
+            git pull --rebase origin main || true
             git push
           fi
