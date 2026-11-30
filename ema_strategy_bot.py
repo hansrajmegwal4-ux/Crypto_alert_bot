@@ -1,72 +1,140 @@
+import csv
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+
 import numpy as np
 import pandas as pd
 import requests
 
-# ================= CONFIGURATION =================
+# ==========================================
+# 1. CONFIGURATION & PAPER TRADE SETTINGS
+# ==========================================
+TRADER_NAME = "हंसराज मेघवाल"
+STRATEGY_NAME = "EMA_STRATEGY"
+
 TELEGRAM_BOT_TOKEN = (
     os.getenv("TELEGRAM_BOT_TOKEN")
     or os.getenv("BOT_TOKEN")
-    or "8963851584:AAHDD47K5Q20qAURgsBIoMQhBwMfUhdyrxM"
-)
+    or ""
+).strip()
 TELEGRAM_CHAT_ID = (
     os.getenv("TELEGRAM_CHAT_ID")
     or os.getenv("CHAT_ID")
-    or "6292189019"
-)
-HEADER_NAME = "हंसराज मेघवाल"
+    or ""
+).strip()
 
-# 50 USDT कॉइन्स की Watchlist
+HEADER_NAME = f"👑 {TRADER_NAME} 👑"
+
+# Watchlist — अपनी ज़रूरत के अनुसार कॉइन्स जोड़/हटा सकते हैं
 SYMBOLS = [
-     "ETHUSDT", "XRPUSDT",
-    
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "AVAXUSDT",
+    "LINKUSDT",
 ]
-TIMEFRAME = "1h"
 
+TIMEFRAME = "1h"
 FAST_EMA = 9
 SLOW_EMA = 20
 REWARD_RATIO = 3.0
 SWING_LOOKBACK = 6
 
-# रिस्क और लेवरेज सेटिंग्स (10% कैपिटल SL और 30% कैपिटल TP)
-LEVERAGE = 15
+LEVERAGE = 15.0
 CAPITAL_SL_PCT = 10.0
 CAPITAL_TP_PCT = 30.0
 
-STATE_FILE = "sent_alerts.json"
-MAX_STATE_AGE_SECONDS = 60 * 60 * 24 * 7  # 7 दिन पुराने रिकॉर्ड साफ़ करने के लिए
+INITIAL_BALANCE = 1000.0
+MARGIN_PER_TRADE = 100.0
+FEE_RATE = 0.0005
+
+STATE_FILE = "ema_strategy_state.json"
+LOG_CSV_FILE = "ema_trades_log.csv"
+MAX_STATE_AGE_SECONDS = 60 * 60 * 24 * 7
 
 
-# ================= STATE / DEDUPLICATION =================
-def load_sent_alerts() -> dict:
+# ==========================================
+# 2. STATE / DEDUPLICATION & PAPER LOG
+# ==========================================
+def load_state() -> dict:
+    default_state = {
+        "alerts": {},
+        "balance": INITIAL_BALANCE,
+        "open_positions": {},
+    }
     if not os.path.exists(STATE_FILE):
-        return {}
+        return default_state
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, dict) else {}
+            if not isinstance(data, dict):
+                return default_state
+            if "alerts" not in data:
+                alerts_only = {
+                    k: v
+                    for k, v in data.items()
+                    if k not in ("balance", "open_positions", "alerts")
+                }
+                data = {
+                    "alerts": alerts_only,
+                    "balance": float(data.get("balance", INITIAL_BALANCE)),
+                    "open_positions": data.get("open_positions", {}),
+                }
+            data.setdefault("alerts", {})
+            data.setdefault("balance", INITIAL_BALANCE)
+            data.setdefault("open_positions", {})
+            return data
     except Exception as e:
         print(f"State load warning: {e}")
-        return {}
+        return default_state
 
 
-def save_sent_alerts(data: dict) -> None:
+def save_state(state: dict) -> None:
     try:
         with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+            json.dump(state, f, indent=2, ensure_ascii=False)
     except Exception as e:
         print(f"State save warning: {e}")
 
 
-def is_already_sent(symbol: str, side: str, timeframe: str, candle_time: str) -> bool:
-    sent = load_sent_alerts()
-    now_ts = datetime.now().timestamp()
+def append_trade_log(row: dict) -> None:
+    file_exists = os.path.exists(LOG_CSV_FILE)
+    fieldnames = [
+        "closed_at_utc",
+        "strategy",
+        "symbol",
+        "side",
+        "entry_price",
+        "stop_loss",
+        "target_1",
+        "target_2",
+        "exit_price",
+        "exit_reason",
+        "margin_usd",
+        "leverage",
+        "gross_pnl_usd",
+        "fee_usd",
+        "net_pnl_usd",
+        "balance_after_usd",
+    ]
+    with open(LOG_CSV_FILE, "a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow(row)
+
+
+def is_already_sent(state: dict, symbol: str, side: str, timeframe: str, candle_time: str) -> bool:
+    alerts = state.setdefault("alerts", {})
+    now_ts = datetime.now(timezone.utc).timestamp()
 
     cleaned = {
-        k: v for k, v in sent.items()
+        k: v
+        for k, v in alerts.items()
         if isinstance(v, (int, float)) and (now_ts - v) <= MAX_STATE_AGE_SECONDS
     }
 
@@ -76,12 +144,18 @@ def is_already_sent(symbol: str, side: str, timeframe: str, candle_time: str) ->
     if not already_exists:
         cleaned[alert_key] = now_ts
 
-    save_sent_alerts(cleaned)
+    state["alerts"] = cleaned
     return already_exists
 
 
-# ================= TELEGRAM NOTIFICATION =================
+# ==========================================
+# 3. TELEGRAM NOTIFICATION
+# ==========================================
 def send_telegram_alert(message: str) -> bool:
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print("Telegram credentials missing; skipping send.")
+        return False
+
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
@@ -98,7 +172,9 @@ def send_telegram_alert(message: str) -> bool:
         return False
 
 
-# ================= DATA FETCH (WITH 451 FALLBACKS) =================
+# ==========================================
+# 4. DATA FETCH (WITH 451 FALLBACKS)
+# ==========================================
 def _normalize_symbol(symbol: str) -> str:
     clean = symbol.replace("/", "").replace("-", "").replace(":USDT", "").upper()
     if clean == "RNDRUSDT":
@@ -116,23 +192,38 @@ def _fetch_binance_vision(clean_symbol: str, timeframe: str, limit: int) -> pd.D
     df = pd.DataFrame(
         raw,
         columns=[
-            "open_time", "open", "high", "low", "close", "volume",
-            "close_time", "quote_asset_volume", "trades",
-            "taker_buy_base", "taker_buy_quote", "ignore"
+            "open_time",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "close_time",
+            "quote_asset_volume",
+            "trades",
+            "taker_buy_base",
+            "taker_buy_quote",
+            "ignore",
         ],
     )
     for col in ["open", "high", "low", "close", "volume"]:
         df[col] = df[col].astype(float)
-    df["timestamp"] = pd.to_datetime(df["open_time"], unit="ms").dt.strftime("%Y-%m-%d %H:%M:%S")
+    df["timestamp"] = pd.to_datetime(df["open_time"], unit="ms", utc=True).dt.strftime(
+        "%Y-%m-%d %H:%M UTC"
+    )
     return df[["open_time", "open", "high", "low", "close", "volume", "timestamp"]]
 
 
 def _fetch_kucoin(clean_symbol: str, timeframe: str, limit: int) -> pd.DataFrame:
     base = clean_symbol[:-4] if clean_symbol.endswith("USDT") else clean_symbol
     kucoin_symbol = f"{base}-USDT"
-    tf_map = {"15m": "15min", "30m": "30min", "1h": "1hour", "4h": "4hour"}
+    tf_map = {
+        "15m": "15min",
+        "1h": "1hour",
+        "4h": "4hour",
+        "1d": "1day",
+    }
     k_type = tf_map.get(timeframe, "1hour")
-
     url = "https://api.kucoin.com/api/v1/market/candles"
     params = {"symbol": kucoin_symbol, "type": k_type}
     resp = requests.get(url, params=params, timeout=15)
@@ -142,20 +233,28 @@ def _fetch_kucoin(clean_symbol: str, timeframe: str, limit: int) -> pd.DataFrame
         raise ValueError(f"Empty KuCoin candles for {kucoin_symbol}")
 
     rows = list(reversed(data[:limit]))
-    df = pd.DataFrame(rows, columns=["open_time_s", "open", "close", "high", "low", "volume", "turnover"])
+    df = pd.DataFrame(
+        rows, columns=["open_time_s", "open", "close", "high", "low", "volume", "turnover"]
+    )
     df["open_time"] = df["open_time_s"].astype(np.int64) * 1000
     for col in ["open", "high", "low", "close", "volume"]:
         df[col] = df[col].astype(float)
-    df["timestamp"] = pd.to_datetime(df["open_time"], unit="ms").dt.strftime("%Y-%m-%d %H:%M:%S")
+    df["timestamp"] = pd.to_datetime(df["open_time"], unit="ms", utc=True).dt.strftime(
+        "%Y-%m-%d %H:%M UTC"
+    )
     return df[["open_time", "open", "high", "low", "close", "volume", "timestamp"]]
 
 
 def _fetch_bybit(clean_symbol: str, timeframe: str, limit: int) -> pd.DataFrame:
-    interval_map = {"15m": "15", "30m": "30", "1h": "60", "4h": "240"}
+    interval_map = {"15m": "15", "1h": "60", "4h": "240", "1d": "D"}
     b_interval = interval_map.get(timeframe, "60")
-
     url = "https://api.bybit.com/v5/market/kline"
-    params = {"category": "spot", "symbol": clean_symbol, "interval": b_interval, "limit": limit}
+    params = {
+        "category": "spot",
+        "symbol": clean_symbol,
+        "interval": b_interval,
+        "limit": limit,
+    }
     resp = requests.get(url, params=params, timeout=15)
     resp.raise_for_status()
     result = (resp.json().get("result") or {}).get("list") or []
@@ -163,11 +262,15 @@ def _fetch_bybit(clean_symbol: str, timeframe: str, limit: int) -> pd.DataFrame:
         raise ValueError(f"Empty Bybit candles for {clean_symbol}")
 
     rows = list(reversed(result))
-    df = pd.DataFrame(rows, columns=["open_time_ms", "open", "high", "low", "close", "volume", "turnover"])
+    df = pd.DataFrame(
+        rows, columns=["open_time_ms", "open", "high", "low", "close", "volume", "turnover"]
+    )
     df["open_time"] = df["open_time_ms"].astype(np.int64)
     for col in ["open", "high", "low", "close", "volume"]:
         df[col] = df[col].astype(float)
-    df["timestamp"] = pd.to_datetime(df["open_time"], unit="ms").dt.strftime("%Y-%m-%d %H:%M:%S")
+    df["timestamp"] = pd.to_datetime(df["open_time"], unit="ms", utc=True).dt.strftime(
+        "%Y-%m-%d %H:%M UTC"
+    )
     return df[["open_time", "open", "high", "low", "close", "volume", "timestamp"]]
 
 
@@ -184,35 +287,35 @@ def fetch_ohlcv_df(symbol: str, timeframe: str = "1h", limit: int = 120) -> pd.D
     raise RuntimeError(f"All OHLCV sources failed for {clean_symbol}: {last_err}")
 
 
-# ================= INDICATORS =================
+# ==========================================
+# 5. INDICATORS, STRATEGY & PAPER TRADE ENGINE
+# ==========================================
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df["ema_9"] = df["close"].ewm(span=FAST_EMA, adjust=False).mean()
     df["ema_20"] = df["close"].ewm(span=SLOW_EMA, adjust=False).mean()
-    df["ema_spread_pct"] = ((df["ema_9"] - df["ema_20"]).abs() / df["ema_20"]) * 100
+    df["ema_spread_pct"] = ((df["ema_9"] - df["ema_20"]).abs() / df["ema_20"].replace(0, np.nan)) * 100.0
 
-    # RSI (14)
     delta = df["close"].diff()
     gain = np.where(delta > 0, delta, 0.0)
     loss = np.where(delta < 0, -delta, 0.0)
     avg_gain = pd.Series(gain, index=df.index).ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
     avg_loss = pd.Series(loss, index=df.index).ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    df["rsi"] = 100 - (100 / (1 + rs))
+    df["rsi"] = 100.0 - (100.0 / (1.0 + rs))
 
-    # Bollinger Bands (20, 2) & Extreme Squeeze (12th percentile over last 40 candles)
-    df["bb_mid"] = df["close"].rolling(20).mean()
-    bb_std = df["close"].rolling(20).std()
-    df["bb_upper"] = df["bb_mid"] + 2 * bb_std
-    df["bb_lower"] = df["bb_mid"] - 2 * bb_std
-    df["bb_width_pct"] = ((df["bb_upper"] - df["bb_lower"]) / df["bb_mid"].replace(0, np.nan)) * 100
-    df["bb_extreme_squeeze"] = df["bb_width_pct"] <= df["bb_width_pct"].rolling(40).quantile(0.12)
+    df["bb_mid"] = df["close"].rolling(window=20).mean()
+    bb_std = df["close"].rolling(window=20).std()
+    df["bb_upper"] = df["bb_mid"] + (2.0 * bb_std)
+    df["bb_lower"] = df["bb_mid"] - (2.0 * bb_std)
+    df["bb_width_pct"] = ((df["bb_upper"] - df["bb_lower"]) / df["bb_mid"].replace(0, np.nan)) * 100.0
+    width_12th = df["bb_width_pct"].rolling(window=30, min_periods=10).quantile(0.12)
+    df["bb_extreme_squeeze"] = df["bb_width_pct"] <= width_12th
 
-    # Volume Spike & Candle Body Metrics
-    df["vol_ma20"] = df["volume"].rolling(20).mean()
-    df["vol_strong_spike"] = df["volume"] >= (1.8 * df["vol_ma20"])
+    df["vol_ma20"] = df["volume"].rolling(window=20).mean()
+    df["vol_strong_spike"] = df["volume"] >= (1.2 * df["vol_ma20"])
     df["body"] = (df["close"] - df["open"]).abs()
-    df["avg_body"] = df["body"].rolling(14).mean()
+    df["avg_body"] = df["body"].rolling(window=14).mean()
 
     return df
 
@@ -222,12 +325,12 @@ def build_trade_levels(entry: float, side: str) -> dict:
     price_tp_pct = (CAPITAL_TP_PCT / LEVERAGE) / 100.0
 
     if side == "SHORT":
-        stop_loss = entry * (1 + price_sl_pct)
-        target_2 = entry * (1 - price_tp_pct)
+        stop_loss = entry * (1.0 + price_sl_pct)
+        target_2 = entry * (1.0 - price_tp_pct)
         target_1 = entry - ((entry - target_2) / REWARD_RATIO)
-    else:  # LONG
-        stop_loss = entry * (1 - price_sl_pct)
-        target_2 = entry * (1 + price_tp_pct)
+    else:
+        stop_loss = entry * (1.0 - price_sl_pct)
+        target_2 = entry * (1.0 + price_tp_pct)
         target_1 = entry + ((target_2 - entry) / REWARD_RATIO)
 
     return {
@@ -238,16 +341,15 @@ def build_trade_levels(entry: float, side: str) -> dict:
     }
 
 
-# ================= EXTREME SQUEEZE + STRICT UP/DOWN LOGIC =================
 def analyze_strategy(df: pd.DataFrame) -> dict | None:
     if len(df) < 45:
         return None
 
     df = add_indicators(df)
 
-    c = df.iloc[-2]                 # हाल ही में बंद हुई 1h कैंडल
-    p = df.iloc[-3]                 # उससे पिछली 1h कैंडल
-    squeeze_window = df.iloc[-7:-2] # पिछली 5 कैंडल्स (4-5 घंटे का स्क्वीज़/कंसोलिडेशन ज़ोन)
+    c = df.iloc[-2]
+    p = df.iloc[-3]
+    squeeze_window = df.iloc[-7:-2]
 
     ema9_curr = float(c["ema_9"])
     ema20_curr = float(c["ema_20"])
@@ -258,30 +360,28 @@ def analyze_strategy(df: pd.DataFrame) -> dict | None:
     open_curr = float(c["open"])
     entry = float(c["close"])
     body_curr = float(c["body"])
-    avg_body_curr = float(c["avg_body"])
-    rsi_curr = float(c["rsi"])
-    rsi_prev = float(p["rsi"])
+    avg_body_curr = float(c["avg_body"]) if pd.notna(c["avg_body"]) else 0.0
+    rsi_curr = float(c["rsi"]) if pd.notna(c["rsi"]) else 50.0
+    rsi_prev = float(p["rsi"]) if pd.notna(p["rsi"]) else 50.0
 
-    # 1. बहुत ज़्यादा Bollinger Band Squeeze + EMA कसाव की पुष्टि
-    extreme_squeeze_count = int(squeeze_window["bb_extreme_squeeze"].sum())
-    ema_tightness = float(squeeze_window["ema_spread_pct"].max())
-    has_extreme_squeeze = (extreme_squeeze_count >= 2) and (ema_tightness <= 0.85)
+    extreme_squeeze_count = int(squeeze_window["bb_extreme_squeeze"].fillna(False).sum())
+    ema_tightness = float(squeeze_window["ema_spread_pct"].max()) if len(squeeze_window) else 999.0
+    has_extreme_squeeze = (extreme_squeeze_count >= 2) and (ema_tightness <= 1.5)
 
-    # वॉल्यूम स्पाइक पुष्टि (कम से कम 1.8x औसत)
-    strong_volume = bool(c["vol_strong_spike"])
-    # स्पष्ट कैंडल बॉडी पुष्टि (औसत बॉडी से कम से कम 1.2x मज़बूत)
-    strong_body = body_curr >= (1.2 * avg_body_curr)
+    strong_volume = bool(c["vol_strong_spike"]) if pd.notna(c["vol_strong_spike"]) else False
+    strong_body = body_curr >= (1.2 * avg_body_curr) if avg_body_curr > 0 else True
 
-    # 2. UP (LONG) कन्फ़र्मेशन: Squeeze के बाद मज़बूत हरी क्लोज़ + RSI > 55 (या 50 से ऊपर क्रॉस) + वॉल्यूम स्पाइक
     up_close_confirmed = (
         (entry > open_curr)
         and (entry > ema20_curr)
         and (entry > bb_mid_curr)
-        and (entry >= bb_upper_curr * 0.996 or float(c["high"]) > bb_upper_curr)
+        and (entry >= bb_upper_curr * 0.996 or float(c["high"]) >= bb_upper_curr)
+        and strong_volume
+        and strong_body
     )
-    up_rsi_confirmed = (rsi_curr >= 55.0) or ((rsi_prev < 50.0) and (rsi_curr >= 52.0))
+    up_rsi_confirmed = (rsi_curr >= 55.0) or ((rsi_prev < 50.5) and (rsi_curr > rsi_prev))
 
-    if has_extreme_squeeze and up_close_confirmed and up_rsi_confirmed and strong_body and strong_volume:
+    if has_extreme_squeeze and up_close_confirmed and up_rsi_confirmed:
         levels = build_trade_levels(entry, "LONG")
         return {
             "side": "LONG",
@@ -294,16 +394,17 @@ def analyze_strategy(df: pd.DataFrame) -> dict | None:
             **levels,
         }
 
-    # 3. DOWN (SHORT) कन्फ़र्मेशन: Squeeze के बाद मज़बूत लाल क्लोज़ + RSI < 45 (या 50 से नीचे क्रॉस) + वॉल्यूम स्पाइक
     down_close_confirmed = (
         (entry < open_curr)
         and (entry < ema20_curr)
         and (entry < bb_mid_curr)
-        and (entry <= bb_lower_curr * 1.004 or float(c["low"]) < bb_lower_curr)
+        and (entry <= bb_lower_curr * 1.004 or float(c["low"]) <= bb_lower_curr)
+        and strong_volume
+        and strong_body
     )
-    down_rsi_confirmed = (rsi_curr <= 45.0) or ((rsi_prev > 50.0) and (rsi_curr <= 48.0))
+    down_rsi_confirmed = (rsi_curr <= 45.0) or ((rsi_prev > 50.5) and (rsi_curr < rsi_prev))
 
-    if has_extreme_squeeze and down_close_confirmed and down_rsi_confirmed and strong_body and strong_volume:
+    if has_extreme_squeeze and down_close_confirmed and down_rsi_confirmed:
         levels = build_trade_levels(entry, "SHORT")
         return {
             "side": "SHORT",
@@ -319,7 +420,6 @@ def analyze_strategy(df: pd.DataFrame) -> dict | None:
     return None
 
 
-# ================= FORMATTER & RUNNER =================
 def format_pair_name(symbol: str) -> str:
     clean = _normalize_symbol(symbol)
     if clean.endswith("USDT"):
@@ -327,49 +427,11 @@ def format_pair_name(symbol: str) -> str:
     return symbol
 
 
-def format_alert(symbol: str, setup: dict) -> str:
-    pair = format_pair_name(symbol)
-    return (
-        f"🔱<b>{HEADER_NAME}</b>🔱\n"
-        f"🚨<b>सफल सिग्नल</b>🚨\n"
-        f"📊<b>9/20 EMA TRADING ALERT</b>📊\n\n"
-        f"🪙<b>Coin Pair:</b> <code>{pair}</code>\n"
-        f"⏱️<b>Timeframe:</b> <code>{TIMEFRAME.upper()}</code>\n"
-        f"📈<b>Direction:</b> {setup['direction_badge']}\n"
-        f"🕯️<b>Candle:</b> <code>{setup['candle_time']}</code>\n"
-        f"📉<b>EMA Levels:</b>\n"
-        f"• 9 EMA: <code>{setup['ema_9']:.4f}</code>\n"
-        f"• 20 EMA: <code>{setup['ema_20']:.4f}</code>\n"
-        f"🎯<b>Entry Price:</b> <code>{setup['entry']:.4f}</code>\n"
-        f"🛑<b>Stop Loss:</b> <code>{setup['stop_loss']:.4f}</code>\n"
-        f"💰<b>Take Profit Targets:</b>\n"
-        f"• Target 1 (1:1): <code>{setup['target_1']:.4f}</code>\n"
-        f"• Target 2 (1:{setup['rr_ratio']:.0f}): <code>{setup['target_2']:.4f}</code>\n"
-        f"🔄<b>Trail/Exit Rule:</b> Close beyond 20 EMA (<code>{setup['trail_exit']:.4f}</code>)"
-    )
+def open_ema_paper_trade(state: dict, symbol: str, setup: dict) -> float:
+    open_positions = state.setdefault("open_positions", {})
+    balance = float(state.get("balance", INITIAL_BALANCE))
 
+    if symbol in open_positions:
+        return balance
 
-def run_once() -> None:
-    for symbol in SYMBOLS:
-        try:
-            df = fetch_ohlcv_df(symbol, TIMEFRAME, limit=120)
-            setup = analyze_strategy(df)
-            if setup:
-                candle_time = setup["candle_time"]
-                side = setup["side"]
-                if is_already_sent(symbol, side, TIMEFRAME, candle_time):
-                    print(f"[{symbol}] Duplicate skipped for {side} ({candle_time})")
-                    continue
-
-                sent = send_telegram_alert(format_alert(symbol, setup))
-                if not sent:
-                    print(f"[{symbol}] Telegram send failed.")
-            else:
-                print(f"[{symbol}] No setup matched.")
-        except Exception as e:
-            print(f"[{symbol}] Error: {e}")
-        time.sleep(0.20)
-
-
-if __name__ == "__main__":
-    run_once()
+    if balance < MARGIN_PER_TRADE:
