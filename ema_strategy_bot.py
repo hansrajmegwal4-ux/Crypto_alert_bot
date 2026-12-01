@@ -562,21 +562,23 @@ def check_ema_paper_trades(state: dict) -> None:
 
 def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
     pair = format_pair_name(symbol)
-    return (
+        return (
         f"<b>{HEADER_NAME}</b>\n"
-        f"🚨 <b>NEW 9/20 EMA TRADING ALERT</b> 🚨\n"
+        f"🚨 <b>NEW 9/20 EMA TRADING ALERT</b> 🚨\n\n"
         f"🪙 <b>Coin Pair:</b> <code>{pair}</code>\n"
         f"⏱️ <b>Timeframe:</b> <code>{TIMEFRAME.upper()}</code>\n"
         f"⚡ <b>Direction:</b> {setup['direction_badge']}\n"
-        f"🕒 <b>Candle:</b> <code>{setup['candle_time']}</code>\n"
+        f"🕯️ <b>Candle:</b> <code>{setup['candle_time']}</code>\n"
         f"📊 <b>EMA Levels:</b>\n"
         f"• 9 EMA: <code>{setup['ema_9']:.4f}</code>\n"
         f"• 20 EMA: <code>{setup['ema_20']:.4f}</code>\n"
         f"🎯 <b>Entry Price:</b> <code>{setup['entry']:.4f}</code>\n"
         f"🛑 <b>Stop Loss:</b> <code>{setup['stop_loss']:.4f}</code>\n"
-        f"🎯 <b>Take Profit Targets:</b>\n"
+        f"✅ <b>Take Profit Targets:</b>\n"
         f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
-                f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n) 
+        f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
+    )
+
 def run_once() -> None:
   state = load_state()
   check_ema_paper_trades(state)
