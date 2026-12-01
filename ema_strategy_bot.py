@@ -614,9 +614,9 @@ def run_once() -> None:
 
   save_state(state)
 
-        time.sleep(0.25)
+  time.sleep(0.25)
 
-    save_state(state)
+  save_state(state)
 
 
 if __name__ == "__main__":
