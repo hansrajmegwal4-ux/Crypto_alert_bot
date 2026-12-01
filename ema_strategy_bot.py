@@ -127,25 +127,30 @@ def append_trade_log(row: dict) -> None:
             writer.writeheader()
         writer.writerow(row)
 
+def is_already_sent(
+    state: dict, symbol: str, side: str, timeframe: str, candle_time: str
+) -> bool:
+  alerts = state.setdefault("alerts", {})
+  now_ts = datetime.now(timezone.utc).timestamp()
 
-def is_already_sent(state: dict, symbol: str, side: str, timeframe: str, candle_time: str) -> bool:
-    alerts = state.setdefault("alerts", {})
-    now_ts = datetime.now(timezone.utc).timestamp()
+  cleaned = {
+      k: v
+      for k, v in alerts.items()
+      if isinstance(v, (int, float)) and (now_ts - v) <= MAX_STATE_AGE_SECONDS
+  }
+  state["alerts"] = cleaned
 
-    cleaned = {
-        k: v
-        for k, v in alerts.items()
-        if isinstance(v, (int, float)) and (now_ts - v) <= MAX_STATE_AGE_SECONDS
-    }
+  alert_key = f"{symbol}|{side}|{timeframe}|{candle_time}"
+  return alert_key in cleaned
 
-    alert_key = f"{symbol}|{side}|{timeframe}|{candle_time}"
-    already_exists = alert_key in cleaned
 
-    if not already_exists:
-        cleaned[alert_key] = now_ts
+def mark_alert_sent(
+    state: dict, symbol: str, side: str, timeframe: str, candle_time: str
+) -> None:
+  alerts = state.setdefault("alerts", {})
+  alert_key = f"{symbol}|{side}|{timeframe}|{candle_time}"
+  alerts[alert_key] = datetime.now(timezone.utc).timestamp()
 
-    state["alerts"] = cleaned
-    return already_exists
 
 
 # ==========================================
@@ -572,34 +577,40 @@ def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
         f"🎯 <b>Take Profit Targets:</b>\n"
         f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
         f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
-        f"💼 <b>Paper Trade:</b> Opened (${MARGIN_PER_TRADE:.0f} @ {int(LEVERAGE)}x | Bal: ${paper_bal:.2f})\n"
-        f"📉 <b>Trail/Exit Rule:</b> Close beyond 20 EMA (<code>{setup['trail_exit']:.4f}</code>)"
-    )
+        def run_once() -> None:
+  state = load_state()
+  check_ema_paper_trades(state)
+  save_state(state)
 
+  for symbol in SYMBOLS:
+    try:
+      df = fetch_ohlcv_df(symbol, TIMEFRAME, limit=120)
+      setup = analyze_strategy(df)
+      if setup:
+        candle_time = str(setup["candle_time"])
+        side = str(setup["side"])
 
-def run_once() -> None:
-    state = load_state()
-    check_ema_paper_trades(state)
+        # भेजने से ठीक पहले JSON फ़ाइल से ताज़ा state पढ़कर जांचें
+        fresh_state = load_state()
+        if is_already_sent(fresh_state, symbol, side, TIMEFRAME, candle_time):
+          print(f"[{symbol}] Duplicate skipped for {side} ({candle_time})")
+          continue
 
-    for symbol in SYMBOLS:
-        try:
-            df = fetch_ohlcv_df(symbol, TIMEFRAME, limit=120)
-            setup = analyze_strategy(df)
-            if setup:
-                candle_time = setup["candle_time"]
-                side = setup["side"]
-                if is_already_sent(state, symbol, side, TIMEFRAME, candle_time):
-                    print(f"[{symbol}] Duplicate skipped for {side} ({candle_time})")
-                    continue
+        paper_bal = open_ema_paper_trade(state, symbol, setup)
+        sent = send_telegram_alert(format_alert(symbol, setup, paper_bal))
+        if sent:
+          mark_alert_sent(state, symbol, side, TIMEFRAME, candle_time)
+          save_state(state)
+        else:
+          print(f"[{symbol}] Telegram send failed.")
+      else:
+        print(f"[{symbol}] No setup matched.")
+    except Exception as e:
+      print(f"[{symbol}] Error: {e}")
+    time.sleep(0.25)
 
-                paper_bal = open_ema_paper_trade(state, symbol, setup)
-                sent = send_telegram_alert(format_alert(symbol, setup, paper_bal))
-                if not sent:
-                    print(f"[{symbol}] Telegram send failed.")
-            else:
-                print(f"[{symbol}] No setup matched.")
-        except Exception as e:
-            print(f"[{symbol}] Error: {e}")
+  save_state(state)
+
         time.sleep(0.25)
 
     save_state(state)
