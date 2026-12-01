@@ -576,8 +576,8 @@ def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
         f"🛑 <b>Stop Loss:</b> <code>{setup['stop_loss']:.4f}</code>\n"
         f"🎯 <b>Take Profit Targets:</b>\n"
         f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
-        f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
-        def run_once() -> None:
+                f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n) 
+def run_once() -> None:
   state = load_state()
   check_ema_paper_trades(state)
   save_state(state)
