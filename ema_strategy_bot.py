@@ -562,7 +562,7 @@ def check_ema_paper_trades(state: dict) -> None:
 
 def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
     pair = format_pair_name(symbol)
-        return (
+    return (
         f"<b>{HEADER_NAME}</b>\n"
         f"🚨 <b>NEW 9/20 EMA TRADING ALERT</b> 🚨\n\n"
         f"🪙 <b>Coin Pair:</b> <code>{pair}</code>\n"
@@ -578,6 +578,7 @@ def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
         f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
         f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
     )
+
 
 def run_once() -> None:
   state = load_state()
