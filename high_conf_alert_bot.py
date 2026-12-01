@@ -22,28 +22,22 @@ TELEGRAM_CHAT_ID = (
     or "YOUR_TELEGRAM_CHAT_ID"
 )
 
-# Har candle par repeat rokne ke liye 1h timeframe (ya zaroorat ho to "15m" rakhein)
 EARLY_TIMEFRAME = "1h"
 CONFIRM_TIMEFRAME = "1h"
 MIN_SCORE_REQUIRED = 4
 
-# RSI safe zone (overbought top par LONG entry rokne ke liye)
 RSI_LONG_MIN = 52.0
 RSI_LONG_MAX = 64.0
 
 RSI_SHORT_MIN = 36.0
 RSI_SHORT_MAX = 48.0
 
-# Candle ke 9-EMA se maximum doori (%)
-MAX_EMA9_STRETCH_PCT = 1.8
-
-# Ek run mein maximum alerts
+MAX_EMA9_STRETCH_PCT = 1.0
 MAX_ALERTS_PER_RUN = 3
-
-# Ek hi symbol ke liye minimum gap (seconds) - 3600 sec = 1 ghanta
 SYMBOL_COOLDOWN_SECONDS = 3600
 
-STATE_FILE = "high_conf_state.json"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATE_FILE = os.path.join(BASE_DIR, "high_conf_state.json")
 MAX_STATE_AGE_SECONDS = 60 * 60 * 24 * 3
 
 SYMBOLS = [
@@ -80,35 +74,63 @@ def save_state(state: dict) -> None:
         print(f"[WARN] State save failed: {e}")
 
 
+def _normalize_ts_seconds(candle_ts) -> int:
+    if isinstance(candle_ts, (pd.Timestamp, datetime)):
+        if candle_ts.tzinfo is None:
+            candle_ts = candle_ts.replace(tzinfo=timezone.utc)
+        return int(candle_ts.timestamp())
+    val = float(candle_ts)
+    # यदि timestamp मिलीसेकंड में है (13 अंक), तो सेकंड में बदलें
+    if val > 1e11:
+        val = val / 1000.0
+    return int(val)
+
+
+def _build_keys(symbol: str, direction: str, candle_ts):
+    ts_sec = _normalize_ts_seconds(candle_ts)
+    hour_bucket = ts_sec // 3600
+    candle_key = f"candle|{symbol}|{direction}|{EARLY_TIMEFRAME}|{hour_bucket}"
+    cooldown_key = f"cooldown|{symbol}|{direction}|{EARLY_TIMEFRAME}"
+    return candle_key, cooldown_key, ts_sec
+
+
 def should_skip_alert(symbol: str, direction: str, candle_ts) -> bool:
     state = load_state()
-    now_ts = time.time()
+    now_ts = int(time.time())
 
     cleaned = {
-        k: v
-        for k, v in state.items()
+        k: v for k, v in state.items()
         if isinstance(v, (int, float)) and (now_ts - v) <= MAX_STATE_AGE_SECONDS
     }
 
-    ts_int = int(float(candle_ts))
-    candle_key = f"candle|{symbol}|{direction}|{EARLY_TIMEFRAME}|{ts_int}"
-    cooldown_key = f"cooldown|{symbol}|{direction}|{EARLY_TIMEFRAME}"
+    candle_key, cooldown_key, _ = _build_keys(symbol, direction, candle_ts)
 
-    # 1. Agar is candle ka alert pehle aa chuka hai
     if candle_key in cleaned:
         save_state(cleaned)
         return True
 
-    # 2. Agar is symbol ka alert abhi cooldown period ke andar aaya tha
     last_symbol_alert_ts = cleaned.get(cooldown_key)
     if isinstance(last_symbol_alert_ts, (int, float)) and (now_ts - last_symbol_alert_ts) < SYMBOL_COOLDOWN_SECONDS:
         save_state(cleaned)
         return True
 
+    save_state(cleaned)
+    return False
+
+
+def record_alert_sent(symbol: str, direction: str, candle_ts) -> None:
+    state = load_state()
+    now_ts = int(time.time())
+
+    cleaned = {
+        k: v for k, v in state.items()
+        if isinstance(v, (int, float)) and (now_ts - v) <= MAX_STATE_AGE_SECONDS
+    }
+
+    candle_key, cooldown_key, _ = _build_keys(symbol, direction, candle_ts)
     cleaned[candle_key] = now_ts
     cleaned[cooldown_key] = now_ts
     save_state(cleaned)
-    return False
 
 
 # ==========================================
@@ -127,7 +149,7 @@ def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df["bb_upper"] = df["bb_mid"] + (2 * df["bb_std"])
     df["bb_lower"] = df["bb_mid"] - (2 * df["bb_std"])
     df["bb_width"] = (df["bb_upper"] - df["bb_lower"]) / df["bb_mid"].replace(0, np.nan)
-    df["bb_width_ma"] = df["bb_width"].rolling(window=10).mean()
+    df["bb_width_ma"] = df["bb_width"].rolling(window=20).mean()
 
     delta = df["close"].diff()
     gain = np.where(delta > 0, delta, 0.0)
@@ -149,14 +171,14 @@ def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ==========================================
-# 4. SIGNAL SCORING & 1h CONTEXT
+# 4. SIGNAL SCORING & 1H CONTEXT
 # ==========================================
 def evaluate_points(df: pd.DataFrame, tf_label: str):
     if len(df) < 25:
         return None, 0, [], None, None
 
-    curr = df.iloc[-2]  # हाल ही में बंद हुई कैंडल
-    prev = df.iloc[-3]  # उससे पिछली बंद कैंडल
+    curr = df.iloc[-2]
+    prev = df.iloc[-3]
 
     if pd.isna(curr["ema20"]) or pd.isna(curr["rsi"]) or pd.isna(curr["vol_ma20"]):
         return None, 0, [], curr, prev
@@ -164,12 +186,12 @@ def evaluate_points(df: pd.DataFrame, tf_label: str):
     long_points = []
     short_points = []
 
-    was_squeezed = prev["bb_width"] <= prev["bb_width_ma"]
+    was_squeezed = prev["bb_width"] < prev["bb_width_ma"]
     expanding = curr["bb_width"] > prev["bb_width"]
     if (was_squeezed or expanding) and curr["close"] > curr["bb_mid"]:
         long_points.append(f"{tf_label} BB Expansion/Breakout (Up)")
     if (was_squeezed or expanding) and curr["close"] < curr["bb_mid"]:
-        short_points.append(f"{tf_label} BB Expansion/Breakdown (Down)")
+        short_points.append(f"{tf_label} BB Expansion/Breakout (Down)")
 
     stretch_long_pct = ((curr["close"] - curr["ema9"]) / curr["ema9"]) * 100 if curr["ema9"] else 0
     stretch_short_pct = ((curr["ema9"] - curr["close"]) / curr["ema9"]) * 100 if curr["ema9"] else 0
@@ -198,7 +220,7 @@ def evaluate_points(df: pd.DataFrame, tf_label: str):
     long_valid = (len(long_points) >= MIN_SCORE_REQUIRED) and (curr["rsi"] <= RSI_LONG_MAX)
     short_valid = (len(short_points) >= MIN_SCORE_REQUIRED) and (curr["rsi"] >= RSI_SHORT_MIN)
 
-    if long_valid and len(long_points) >= len(short_points):
+    if long_valid and len(long_points) > len(short_points):
         return "LONG 🟢", len(long_points), long_points, curr, prev
     elif short_valid and len(short_points) > len(long_points):
         return "SHORT 🔴", len(short_points), short_points, curr, prev
@@ -220,10 +242,10 @@ def get_1h_trend_status(df_1h: pd.DataFrame, direction: str) -> str:
 # ==========================================
 # 5. TELEGRAM NOTIFICATION FORMATTER
 # ==========================================
-def send_telegram_alert(symbol: str, direction: str, score: int, matched_list: list, h1_status: str, candle_sig):
+def send_telegram_alert(symbol: str, direction: str, score: int, matched_list: list, h1_status: str, candle_sig) -> bool:
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID or "YOUR_TELEGRAM" in TELEGRAM_BOT_TOKEN:
         print("[WARN] Telegram credentials not set; skipping send.")
-        return
+        return False
 
     entry = float(candle_sig["close"])
     sl_pct = 0.012
@@ -243,17 +265,19 @@ def send_telegram_alert(symbol: str, direction: str, score: int, matched_list: l
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     message = (
-        f"<b>🏛️🔱 हंसराज मेघवाल 🔱</b>\n"
+        f"<b>🏛️🔱 हंसराज मेघवाल 🔱🏛️</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"📊 <b>Pair:</b> {symbol} ({EARLY_TIMEFRAME} Signal + {CONFIRM_TIMEFRAME} Check)\n"
         f"🎯 <b>Signal:</b> {direction}\n"
         f"⭐ <b>Score:</b> {score} / 5 Points\n"
-        f"⏱️ <b>1h Context:</b> {h1_status}\n\n"
+        f"⏱️ <b>1h Context:</b> {h1_status}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
         f"💰 <b>Entry:</b> {entry:.4f}\n"
         f"🛑 <b>Stop Loss:</b> {sl:.4f}\n"
         f"🎯 <b>TP 1:</b> {tp1:.4f}\n"
         f"🎯 <b>TP 2:</b> {tp2:.4f}\n"
-        f"🎯 <b>TP 3 (1:3):</b> {tp3:.4f}\n\n"
+        f"🎯 <b>TP 3 (1:3):</b> {tp3:.4f}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
         f"📋 <b>Matched Rules:</b>\n{reasons_text}\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"⏰ {now_str}"
@@ -270,8 +294,10 @@ def send_telegram_alert(symbol: str, direction: str, score: int, matched_list: l
         resp = requests.post(url, json=payload, timeout=10)
         resp.raise_for_status()
         print(f"[SENT] {symbol} ({direction}) - {score}/5 | {h1_status}")
+        return True
     except Exception as e:
         print(f"[ERROR] Telegram send failed for {symbol}: {e}")
+        return False
 
 
 # ==========================================
@@ -284,7 +310,7 @@ def fetch_df(symbol: str, timeframe: str, limit: int = 100) -> pd.DataFrame:
 
 
 def run_scanner():
-    print(f"Starting ({EARLY_TIMEFRAME}) + ({CONFIRM_TIMEFRAME}) Scanner...")
+    print(f"Starting ({EARLY_TIMEFRAME} + {CONFIRM_TIMEFRAME}) scanner...")
     candidates = []
 
     for symbol in SYMBOLS:
@@ -316,6 +342,7 @@ def run_scanner():
                 "score": score,
                 "matched_list": matched_list,
                 "h1_status": h1_status,
+                "candle_ts": candle_ts,
                 "candle_sig": candle_sig,
             })
 
@@ -330,7 +357,7 @@ def run_scanner():
         print(f"[CAP] {len(candidates)} signals found; sending top {MAX_ALERTS_PER_RUN}.")
 
     for item in selected:
-        send_telegram_alert(
+        sent_ok = send_telegram_alert(
             symbol=item["symbol"],
             direction=item["direction"],
             score=item["score"],
@@ -338,6 +365,12 @@ def run_scanner():
             h1_status=item["h1_status"],
             candle_sig=item["candle_sig"],
         )
+        if sent_ok:
+            record_alert_sent(
+                symbol=item["symbol"],
+                direction=item["direction"],
+                candle_ts=item["candle_ts"],
+            )
         time.sleep(0.5)
 
 
