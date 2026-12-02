@@ -14,6 +14,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -45,9 +48,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase origin main || true
-          git add -A
+          git add high_conf_state.json high_conf_trades_log.csv ema_strategy_state.json ema_trades_log.csv commodity_sweep_bot/commodity_sweep_state.json || true
           if ! git diff --staged --quiet; then
             git commit -m "Stop repeat notifications & save paper trades [skip ci]"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi
