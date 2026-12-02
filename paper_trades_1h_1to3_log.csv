@@ -1,0 +1,2 @@
+trade_id,symbol,side,leverage,entry,sl,t1,t2,exit_price,result,rr_achieved,opened_at,closed_at
+BZ/USDT_LONG_2026-12-02 11:00:00+00:00,BZ/USDT,LONG,10,96.36,95.08812,97.63188,100.17563999999999,95.08812,STOP LOSS HIT - FAILED,-1:1,2026-12-02T12:24:59.784802+00:00,2026-12-02T18:58:15.659429+00:00
