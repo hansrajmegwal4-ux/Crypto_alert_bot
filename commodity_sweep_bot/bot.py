@@ -4,7 +4,8 @@ import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-
+import matplotlib.pyplot as plt
+import pandas as pd
 import requests
 
 
@@ -28,7 +29,7 @@ class MultiCommodityDisciplineConfig:
     max_total_daily_trades: int = 3
     max_total_daily_losses: int = 2
     cooldown_minutes: int = 60
-    sensitive_ist_hours: tuple[int, ...] = (18, 19, 20)
+    sensitive_ist_hours: tuple[int, ...] = (10, 19, 20)
     block_in_sensitive_hours: bool = False
     state_file: str = "commodity_sweep_bot/commodity_sweep_state.json"
     log_csv_file: str = "commodity_sweep_trades_log.csv"
@@ -45,29 +46,29 @@ class MultiCommodityDisciplineConfig:
                 risk_pct=1.0,
                 rr_target=3.0,
                 timeframe_label="4H Range -> 1h Setup",
-                precaution_note="डॉलर/बांड के साथ अचानक बदलाव से बचें, SL को सख्ती से निभाएँ।",
+                precaution_note="डॉलर/बॉन्ड के साथ अचानक बदलाव में बचें, SL को सख्त रखें।",
             ),
             "SILVER": AssetRule(
                 ticker="SI=F",
                 lookback=16,
                 min_rejection_ratio=0.50,
-                max_candle_range_pct=2.8,
+                max_candle_range_pct=2.0,
                 sl_buffer_pct=0.0020,
                 risk_pct=1.0,
                 rr_target=2.5,
                 timeframe_label="4H Range -> 1h Setup",
-                precaution_note="सिल्वर में फेक ब्रेक और दोनों तरफ के झटके आम हैं; कम जोखिम व सख्त SL रखें।",
+                precaution_note="सिल्वर में फेक ब्रेक और लंबी स्पाइक से सावधान रहें, कम मात्रा रखें।",
             ),
             "OIL": AssetRule(
                 ticker="CL=F",
                 lookback=16,
-                min_rejection_ratio=0.48,
+                min_rejection_ratio=0.40,
                 max_candle_range_pct=2.2,
                 sl_buffer_pct=0.0018,
                 risk_pct=1.25,
                 rr_target=3.0,
                 timeframe_label="4H Range -> 1h Setup",
-                precaution_note="इन्वेंट्री/डेटा और तनाव के स्तर की अनिश्चितता में बिना कन्फर्मेशन न कूदें।",
+                precaution_note="इन्वेंट्री/डेटा और तनाव के वक्त की अस्थिरता में बिना कन्फ़र्मेशन न लें।",
             ),
         }
     )
@@ -78,7 +79,6 @@ def fetch_yahoo_candles(
 ) -> list[dict]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
     headers = {"User-Agent": "Mozilla/5.0"}
-
     try:
         resp = requests.get(
             url,
@@ -114,17 +114,19 @@ def fetch_yahoo_candles(
             v = volumes[idx] if idx < len(volumes) else 0
             if None in (o, h, l, c):
                 continue
-            candles.append({
-                "ts": int(ts),
-                "open": float(o),
-                "high": float(h),
-                "low": float(l),
-                "close": float(c),
-                "volume": float(v or 0),
-            })
+            candles.append(
+                {
+                    "ts": int(ts),
+                    "open": float(o),
+                    "high": float(h),
+                    "low": float(l),
+                    "close": float(c),
+                    "volume": float(v or 0.0),
+                }
+            )
         return candles
     except Exception as exc:
-        print(f"[ERROR] {ticker} कैंडल डेटा लेने में समस्या: {exc}", flush=True)
+        print(f"[ERROR] {ticker} कैंडल डेटा लेने में त्रुटि: {exc}", flush=True)
         return []
 
 
@@ -133,8 +135,8 @@ def is_sensitive_market_window_ist(
 ) -> tuple[bool, str]:
     ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
     if ist_now.hour in cfg.sensitive_ist_hours:
-        return True, f"IST {ist_now.strftime('%H:%M')} (संवेदनशील सत्र/डेटा विंडो)"
-    return False, f"IST {ist_now.strftime('%H:%M')} (सामान्य विंडो)"
+        return True, f"{ist_now.strftime('%H:%M IST')} (संवेदनशील बाजार समय)"
+    return False, f"{ist_now.strftime('%H:%M IST')} (सामान्य समय)"
 
 
 def evaluate_commodity_sweep(
@@ -158,7 +160,7 @@ def evaluate_commodity_sweep(
     if range_pct > rule.max_candle_range_pct:
         return (
             None,
-            f"असामान्य कैंडल विस्तार ({range_pct:.2f}% > {rule.max_candle_range_pct}%) - अस्थिर/न्यूज़ जोखिम",
+            f"असामान्य कैंडल विस्तार ({range_pct:.2f}% > {rule.max_candle_range_pct}%)",
         )
 
     upper_wick = last["high"] - max(last["open"], last["close"])
@@ -175,22 +177,25 @@ def evaluate_commodity_sweep(
                 return None, None
             target_1 = entry - (risk_per_unit * 2.0)
             target_2 = entry - (risk_per_unit * rule.rr_target)
-            return {
-                "side": "SHORT",
-                "range_low": round(swing_low, 4),
-                "range_high": round(swing_high, 4),
-                "entry": round(entry, 4),
-                "sl": round(sl, 4),
-                "target_1": round(target_1, 4),
-                "target_2": round(target_2, 4),
-                "risk_per_unit": risk_per_unit,
-                "risk_pct": rule.risk_pct,
-                "rr_target": rule.rr_target,
-                "rejection_pct": round(rej_ratio * 100, 1),
-                "range_pct": round(range_pct, 2),
-                "timeframe_label": rule.timeframe_label,
-                "precaution_note": rule.precaution_note,
-            }, None
+            return (
+                {
+                    "side": "SHORT",
+                    "range_low": round(swing_low, 4),
+                    "range_high": round(swing_high, 4),
+                    "entry": round(entry, 4),
+                    "sl": round(sl, 4),
+                    "target_1": round(target_1, 4),
+                    "target_2": round(target_2, 4),
+                    "risk_per_unit": risk_per_unit,
+                    "risk_pct": rule.risk_pct,
+                    "rr_target": rule.rr_target,
+                    "rejection_pct": round(rej_ratio * 100, 1),
+                    "range_pct": round(range_pct, 2),
+                    "timeframe_label": rule.timeframe_label,
+                    "precaution_note": rule.precaution_note,
+                },
+                None,
+            )
 
     # Bullish Sweep + Rejection
     if last["low"] < swing_low and last["close"] > swing_low:
@@ -203,22 +208,25 @@ def evaluate_commodity_sweep(
                 return None, None
             target_1 = entry + (risk_per_unit * 2.0)
             target_2 = entry + (risk_per_unit * rule.rr_target)
-            return {
-                "side": "LONG",
-                "range_low": round(swing_low, 4),
-                "range_high": round(swing_high, 4),
-                "entry": round(entry, 4),
-                "sl": round(sl, 4),
-                "target_1": round(target_1, 4),
-                "target_2": round(target_2, 4),
-                "risk_per_unit": risk_per_unit,
-                "risk_pct": rule.risk_pct,
-                "rr_target": rule.rr_target,
-                "rejection_pct": round(rej_ratio * 100, 1),
-                "range_pct": round(range_pct, 2),
-                "timeframe_label": rule.timeframe_label,
-                "precaution_note": rule.precaution_note,
-            }, None
+            return (
+                {
+                    "side": "LONG",
+                    "range_low": round(swing_low, 4),
+                    "range_high": round(swing_high, 4),
+                    "entry": round(entry, 4),
+                    "sl": round(sl, 4),
+                    "target_1": round(target_1, 4),
+                    "target_2": round(target_2, 4),
+                    "risk_per_unit": risk_per_unit,
+                    "risk_pct": rule.risk_pct,
+                    "rr_target": rule.rr_target,
+                    "rejection_pct": round(rej_ratio * 100, 1),
+                    "range_pct": round(range_pct, 2),
+                    "timeframe_label": rule.timeframe_label,
+                    "precaution_note": rule.precaution_note,
+                },
+                None,
+            )
 
     return None, None
 
@@ -246,7 +254,6 @@ def load_state(path: str, capital_inr: float = 100000.0) -> dict:
         if not isinstance(data, dict):
             return default
         if data.get("date") != today:
-            # नया दिन होने पर डेली काउंटर रीसेट करें, लेकिन वर्चुअल बैलेंस और ओपन पोजीशन्स बनाए रखें
             prev_bal = float(data.get("paper_balance_inr", capital_inr))
             prev_open = data.get("open_positions", {})
             if not isinstance(prev_open, dict):
@@ -306,12 +313,19 @@ def append_commodity_trade_log(csv_path: str, row: dict) -> None:
 
 def send_telegram(text: str) -> None:
     token = (
-        os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or ""
+        os.getenv("TELEGRAM_BOT_TOKEN")
+        or os.getenv("TELEGRAM_TOKEN")
+        or os.getenv("BOT_TOKEN")
+        or ""
     ).strip()
-    chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    chat_id = (
+        os.getenv("TELEGRAM_CHAT_ID")
+        or os.getenv("CHAT_ID")
+        or ""
+    ).strip()
 
     if not token or not chat_id:
-        print(f"[WARN] Telegram token या chat_id नहीं मिला", flush=True)
+        print(f"[WARN] Telegram token या chat_id नहीं मिला।", flush=True)
         print(text, flush=True)
         return
 
@@ -327,6 +341,112 @@ def send_telegram(text: str) -> None:
         print(f"[ERROR] Telegram alert failed: {exc}", flush=True)
 
 
+def send_telegram_commodity_chart(
+    symbol: str,
+    ticker: str,
+    candles: list[dict],
+    entry: float,
+    sl: float,
+    t1: float,
+    t2: float,
+    title_text: str,
+    caption: str,
+    stamp_status: str | None = None,
+) -> None:
+    token = (
+        os.getenv("TELEGRAM_BOT_TOKEN")
+        or os.getenv("TELEGRAM_TOKEN")
+        or os.getenv("BOT_TOKEN")
+        or ""
+    ).strip()
+    chat_id = (
+        os.getenv("TELEGRAM_CHAT_ID")
+        or os.getenv("CHAT_ID")
+        or ""
+    ).strip()
+
+    if not token or not chat_id or not candles:
+        return
+
+    df = pd.DataFrame(candles).tail(30).reset_index(drop=True)
+    plt.style.use("dark_background")
+    fig, ax = plt.subplots(figsize=(10, 6), dpi=150)
+    fig.patch.set_facecolor("#0d1117")
+    ax.set_facecolor("#0d1117")
+
+    for idx, row in df.iterrows():
+        o, h, l, c = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
+        color = "#26a69a" if c >= o else "#ef5350"
+        ax.plot([idx, idx], [l, h], color=color, linewidth=1.4)
+        body_h = abs(c - o) if abs(c - o) > 0 else max(c * 0.0005, 1e-6)
+        ax.bar(idx, body_h, bottom=min(o, c), color=color, width=0.6)
+
+    ax.axhline(y=entry, color="#2196f3", linestyle="-", linewidth=1.3, label=f"Entry: {entry:.4f}")
+    ax.axhline(y=sl, color="#f44336", linestyle="--", linewidth=1.3, label=f"SL: {sl:.4f}")
+    ax.axhline(y=t1, color="#81c784", linestyle=":", linewidth=1.3, label=f"T1: {t1:.4f}")
+    ax.axhline(y=t2, color="#00e676", linestyle="-.", linewidth=1.5, label=f"T2: {t2:.4f}")
+
+    ax.set_title(
+        f"Hansraj Meghwal | {symbol} ({ticker})\n{title_text}",
+        fontsize=11,
+        fontweight="bold",
+        color="#ffffff",
+        pad=12,
+    )
+    ax.legend(loc="upper left", fontsize=8, framealpha=0.65)
+    ax.grid(True, color="#21262d", linestyle=":", alpha=0.6)
+
+    if stamp_status and stamp_status.upper() in ("PASS", "FAIL"):
+        is_pass = stamp_status.upper() == "PASS"
+        stamp_text = "PASSED ✓\nTARGET HIT" if is_pass else "FAILED ✗\nSTOP LOSS"
+        stamp_color = "#00e676" if is_pass else "#ff5252"
+        stamp_bg = "#062e16" if is_pass else "#3b0a0a"
+
+        ax.text(
+            0.84,
+            0.82,
+            stamp_text,
+            transform=ax.transAxes,
+            fontsize=13,
+            fontweight="bold",
+            color=stamp_color,
+            ha="center",
+            va="center",
+            rotation=12,
+            bbox=dict(
+                boxstyle="round,pad=0.45",
+                facecolor=stamp_bg,
+                edgecolor=stamp_color,
+                linewidth=2.5,
+                alpha=0.92,
+            ),
+            zorder=20,
+        )
+
+    plt.tight_layout()
+    chart_path = f"commodity_chart_{symbol}.png"
+    plt.savefig(chart_path, facecolor="#0d1117", edgecolor="none")
+    plt.close(fig)
+
+    try:
+        with open(chart_path, "rb") as photo:
+            r = requests.post(
+                f"https://api.telegram.org/bot{token}/sendPhoto",
+                data={"chat_id": chat_id, "caption": caption[:1024]},
+                files={"photo": photo},
+                timeout=25,
+            )
+            r.raise_for_status()
+    except Exception as exc:
+        print(f"[ERROR] Telegram chart failed: {exc}", flush=True)
+    finally:
+        if os.path.exists(chart_path):
+            try:
+                os.remove(chart_path)
+            except Exception:
+                pass
+
+
 def open_commodity_paper_trade(
     state: dict,
     symbol: str,
@@ -334,6 +454,7 @@ def open_commodity_paper_trade(
     setup: dict,
     sizing: dict,
     leverage: int,
+    candles: list[dict],
 ) -> float:
     open_positions = state.setdefault("open_positions", {})
     bal = float(state.get("paper_balance_inr", 100000.0))
@@ -343,7 +464,7 @@ def open_commodity_paper_trade(
 
     margin_inr = float(sizing["margin_inr"])
     if bal < margin_inr:
-        print(f"[WARN] {symbol} के लिए अपर्याप्त वर्चुअल बैलेंस (₹{bal:.2f})", flush=True)
+        print(f"[WARN] {symbol} के लिए अपर्याप्त वर्चुअल बैलेंस ({bal:.2f})", flush=True)
         return bal
 
     ist_str = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime(
@@ -363,6 +484,23 @@ def open_commodity_paper_trade(
         "leverage": int(leverage),
         "opened_at_ist": ist_str,
     }
+
+    send_telegram_commodity_chart(
+        symbol=symbol,
+        ticker=rule.ticker,
+        candles=candles,
+        entry=float(setup["entry"]),
+        sl=float(setup["sl"]),
+        t1=float(setup["target_1"]),
+        t2=float(setup["target_2"]),
+        title_text=f"COMMODITY PAPER TRADE OPENED ({setup['side']})",
+        caption=(
+            f"🔱 हंसराज मेघवाल 🔱 | {symbol} ({setup['side']})\n"
+            f"Entry: {float(setup['entry']):.4f} | SL: {float(setup['sl']):.4f} | T2: {float(setup['target_2']):.4f}\n"
+            f"Margin: ₹{margin_inr:.2f} ({leverage}x) | Balance: ₹{bal:.2f}"
+        ),
+        stamp_status=None,
+    )
     return bal
 
 
@@ -380,8 +518,7 @@ def check_commodity_paper_trades(
         rule = cfg.rules.get(symbol)
         if not rule:
             continue
-
-        candles = fetch_yahoo_candles(rule.ticker, interval="15m", range_span="2d")
+        candles = fetch_yahoo_candles(rule.ticker, interval="1h", range_span="5d")
         if not candles:
             continue
 
@@ -416,7 +553,7 @@ def check_commodity_paper_trades(
                 exit_price = t2
                 exit_reason = "TAKE_PROFIT"
 
-        if exit_reason is not None:
+        if exit_reason is not None and exit_price is not None:
             if side == "LONG":
                 gross_pnl = (exit_price - entry) * qty
             else:
@@ -432,9 +569,9 @@ def check_commodity_paper_trades(
             if exit_reason == "STOP_LOSS":
                 state["losses_today"] = int(state.get("losses_today", 0)) + 1
 
-            ist_now_str = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime(
-                "%Y-%m-%d %H:%M IST"
-            )
+            ist_now_str = datetime.now(
+                timezone(timedelta(hours=5, minutes=30))
+            ).strftime("%Y-%m-%d %H:%M IST")
             append_commodity_trade_log(
                 cfg.log_csv_file,
                 {
@@ -459,24 +596,38 @@ def check_commodity_paper_trades(
                 },
             )
 
-            emoji = "✅" if net_pnl >= 0 else "🛑"
-            status_text = (
-                "टारगेट (Target 2) हिट"
-                if exit_reason == "TAKE_PROFIT"
-                else "स्टॉप लॉस (SL) हिट"
-            )
+            is_pass = exit_reason == "TAKE_PROFIT"
+            stamp = "PASS" if is_pass else "FAIL"
+            emoji = "🟢" if is_pass else "🔴"
+            status_text = "टारगेट (Target 2) हिट 🎉" if is_pass else "स्टॉप लॉस (SL) हिट 🛑"
+
             close_msg = (
-                f"<b>हंसराज मेघवाल</b>\n"
+                f"<b>🔱 हंसराज मेघवाल 🔱</b>\n"
                 f"{emoji} <b>COMMODITY PAPER TRADE CLOSED ({exit_reason})</b>\n"
                 f"📌 स्थिति: <b>{status_text}</b>\n"
-                f"🪙 <b>Asset:</b> {symbol} ({rule.ticker}) | <b>{side}</b> ({lev}x)\n"
-                f"🎯 <b>Entry:</b> <code>{entry:.4f}</code>\n"
-                f"🏁 <b>Exit:</b> <code>{exit_price:.4f}</code>\n"
-                f"💰 <b>Net PnL:</b> <b>₹{net_pnl:+.2f}</b> (Fees: ₹{fee:.2f})\n"
-                f"💼 <b>Commodity Paper Balance:</b> <b>₹{bal:.2f}</b>\n"
+                f"🪙 Asset: <code>{symbol} ({rule.ticker})</code> | Side: <b>{side}</b>\n"
+                f"🎯 Entry: <code>{entry:.4f}</code>\n"
+                f"🚪 Exit: <code>{exit_price:.4f}</code>\n"
+                f"💵 Net PnL: <b>{net_pnl:+.2f} INR</b> (Fees: ₹{fee:.2f})\n"
+                f"💼 Commodity Paper Balance: <b>₹{bal:.2f}</b>\n"
                 f"🕒 {ist_now_str}"
             )
             send_telegram(close_msg)
+            send_telegram_commodity_chart(
+                symbol=symbol,
+                ticker=rule.ticker,
+                candles=candles,
+                entry=entry,
+                sl=sl,
+                t1=t1,
+                t2=t2,
+                title_text=f"{status_text} ({side})",
+                caption=(
+                    f"🔱 हंसराज मेघवाल 🔱 | {symbol} ({side}) CLOSED\n"
+                    f"Entry: {entry:.4f} → Exit: {exit_price:.4f} | Net PnL: {net_pnl:+.2f} INR | Balance: ₹{bal:.2f}"
+                ),
+                stamp_status=stamp,
+            )
 
     for sym in closed_symbols:
         del open_positions[sym]
@@ -504,41 +655,39 @@ def build_alert_message(
     )
 
     return (
-        f"<b>हंसराज मेघवाल</b>\n"
-        f"🚨 <b>LIQUIDITY SWEEP ALERT</b> 🚨\n"
-        f"🪙 <b>Asset:</b> {symbol} ({cfg.rules[symbol].ticker})\n"
-        f"⏱️ <b>Timeframe:</b> {setup['timeframe_label']}\n"
-        f"⚡ <b>Direction:</b> {direction_text}\n"
-        f"🕒 <b>LTP Candle:</b> {candle_time}\n"
-        f"📊 <b>Range:</b>\n"
-        f"• Low: <code>{setup['range_low']}</code>\n"
-        f"• High: <code>{setup['range_high']}</code>\n"
-        f"🎯 <b>Entry Price:</b> <code>{setup['entry']}</code>\n"
-        f"🛑 <b>Stop Loss:</b> <code>{setup['sl']}</code> ({sl_label})\n"
-        f"🎯 <b>Take Profit Targets:</b>\n"
+        f"<b>🔱 हंसराज मेघवाल 🔱</b>\n"
+        f"🪙 <b>LIQUIDITY SWEEP ALERT</b> 🔔\n"
+        f"📦 Asset: <code>{symbol} ({cfg.rules[symbol].ticker})</code>\n"
+        f"⏱ Timeframe: <code>{setup['timeframe_label']}</code>\n"
+        f"🧭 Direction: <b>{direction_text}</b>\n"
+        f"🕯 Candle: <code>{candle_time}</code>\n"
+        f"📊 Range: <code>{setup['range_low']} - {setup['range_high']}</code>\n"
+        f"🎯 Entry Price: <code>{setup['entry']}</code>\n"
+        f"🛑 Stop Loss ({sl_label}): <code>{setup['sl']}</code>\n"
+        f"💰 Take Profit Targets:\n"
         f"• Target 1 (1:2): <code>{setup['target_1']}</code>\n"
         f"• Target 2 (1:{setup['rr_target']}): <code>{setup['target_2']}</code>\n"
-        f"⚖️ <b>Risk/Reward:</b> 1:{setup['rr_target']}\n"
-        f"🛡️ <b>Risk &amp; Margin Discipline:</b> Max Loss ₹{sizing['max_loss_inr']} ({setup['risk_pct']}%) | Margin: ₹{sizing['margin_inr']} | Paper Bal: ₹{paper_bal:.2f}\n"
-        f"📌 <b>Daily Quota:</b> Trades {state['trades_today']}/{cfg.max_total_daily_trades} | Losses {state['losses_today']}/{cfg.max_total_daily_losses}\n"
-        f"⚠️ <b>Caution:</b> {setup['precaution_note']}"
+        f"⚖️ Risk/Reward: <code>1:{setup['rr_target']}</code>\n"
+        f"🛡️ Risk & Margin: Max Loss ₹{sizing['max_loss_inr']} | Margin ₹{sizing['margin_inr']} ({cfg.leverage}x)\n"
+        f"💼 Paper Balance: <code>₹{paper_bal:.2f}</code>\n"
+        f"⚠️ Caution: <code>{setup['precaution_note']}</code>"
     )
 
 
 def run_bot() -> None:
     cfg = MultiCommodityDisciplineConfig()
     ist_now_str = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime(
-        "%Y-%m-%d %H:%M:%S IST"
+        "%Y-%m-%d %H:%M IST"
     )
+
     state = load_state(cfg.state_file, cfg.capital_inr)
     print(f"[START] Commodity bot run at IST {ist_now_str} | state={state}", flush=True)
 
-    # खुले हुए कमोडिटी डेमो ट्रेड्स का SL / TP चेक करें
     check_commodity_paper_trades(cfg, state)
     save_state(cfg.state_file, state)
 
     if cfg.send_startup_test_alert and not state.get("startup_test_sent"):
-        send_telegram("<b>हंसराज मेघवाल</b>: Commodity Liquidity Sweep Bot सक्रिय है।")
+        send_telegram("<b>🔱 हंसराज मेघवाल 🔱</b> Commodity Liquidity Sweep Bot सक्रिय हुआ।")
         state["startup_test_sent"] = True
         save_state(cfg.state_file, state)
 
@@ -549,23 +698,25 @@ def run_bot() -> None:
         print("[INFO] डेली ट्रेड व लॉस सीमा पूरी हो चुकी है।", flush=True)
         if not state.get("stand_down_sent"):
             send_telegram(
-                "<b>हंसराज मेघवाल</b>\n"
-                "<b>🛑 STAND DOWN (GOLD / SILVER / OIL)</b>\n"
-                f"• आज की संख्या सीमा पूरी हो गई है (Trades: {state['trades_today']}/{cfg.max_total_daily_trades})\n"
-                f"• Losses: {state['losses_today']}/{cfg.max_total_daily_losses}\n"
-                "• सावधानी: बढ़ने या निकालने की भावना में ट्रेड न लें-शांत रहें।"
+                f"<b>🔱 हंसराज मेघवाल 🔱</b>\n"
+                f"🛑 <b>STAND DOWN (GOLD / SILVER / OIL)</b>\n"
+                f"• Trades: {state['trades_today']}/{cfg.max_total_daily_trades}\n"
+                f"• Losses: {state['losses_today']}/{cfg.max_total_daily_losses}"
             )
             state["stand_down_sent"] = True
             save_state(cfg.state_file, state)
         return
 
     in_sensitive_window, window_label = is_sensitive_market_window_ist(cfg)
-    print(f"[WINDOW] {window_label} | block_in_sensitive_hours={cfg.block_in_sensitive_hours}", flush=True)
+    print(
+        f"[WINDOW] {window_label} | block_in_sensitive_hours={cfg.block_in_sensitive_hours}",
+        flush=True,
+    )
     if in_sensitive_window and cfg.block_in_sensitive_hours:
         caution_msg = (
-            f"<b>⚠️ सावधानी गई मंज़िल ({window_label})</b>\n"
-            "• संवेदनशील डेटा/चक्र विंडो के दौरान अचानक वोलेटिलिटी और फेक स्वीप का जोखिम अधिक रहता है।\n"
-            "• इसलिए इस दौरान अनावश्यक ट्रेड न लें और धैर्य व स्थिति की प्रतीक्षा करें।"
+            f"<b>🔱 हंसराज मेघवाल 🔱</b>\n"
+            f"⚠️ <b>सावधानी: {window_label}</b>\n"
+            f"• संवेदनशील समय में अनावश्यक ट्रेड न लें।"
         )
         if state.get("last_caution_note") != window_label:
             send_telegram(caution_msg)
@@ -588,14 +739,14 @@ def run_bot() -> None:
             print(f"[SKIP - {symbol}] कूलडाउन सक्रिय है।", flush=True)
             continue
 
-        candles = fetch_yahoo_candles(rule.ticker, interval="15m", range_span="3d")
+        candles = fetch_yahoo_candles(rule.ticker, interval="1h", range_span="5d")
         if not candles:
             print(f"[SKIP - {symbol}] ({rule.ticker}) कोई कैंडल डेटा नहीं मिला।", flush=True)
             continue
 
         latest_candle_ts = candles[-1]["ts"]
         if state["last_candle_ts"].get(symbol) == latest_candle_ts:
-            print(f"[SKIP - {symbol}] कैंडल टाइमस्टैम्प ({latest_candle_ts}) पहले ही जांचा जा चुका है।", flush=True)
+            print(f"[SKIP - {symbol}] कैंडल पहले ही प्रोसेस हो चुकी है।", flush=True)
             continue
 
         setup, skip_reason = evaluate_commodity_sweep(candles, rule)
@@ -605,10 +756,7 @@ def run_bot() -> None:
             continue
 
         if not setup:
-            print(
-                f"[NO_SETUP - {symbol}] ({rule.ticker}) latest_ts={latest_candle_ts}, close={candles[-1]['close']}",
-                flush=True,
-            )
+            print(f"[NO_SETUP - {symbol}] ({rule.ticker}) latest_ts={latest_candle_ts}", flush=True)
             continue
 
         max_loss_inr = cfg.capital_inr * (setup["risk_pct"] / 100.0)
@@ -622,7 +770,7 @@ def run_bot() -> None:
         }
 
         paper_bal = open_commodity_paper_trade(
-            state, symbol, rule, setup, sizing, cfg.leverage
+            state, symbol, rule, setup, sizing, cfg.leverage, candles
         )
 
         state["trades_today"] += 1
@@ -636,7 +784,7 @@ def run_bot() -> None:
             break
 
     save_state(cfg.state_file, state)
-    print("[DONE] रन पूर्ण हुआ।", flush=True)
+    print("[DONE] कमोडिटी बॉट रन पूर्ण हुआ।", flush=True)
 
 
 if __name__ == "__main__":
