@@ -3,20 +3,8 @@
     "ETHUSDT|SHORT|1h|2026-12-01 22:00 UTC": 1796166095.262811,
     "AVAXUSDT|SHORT|1h|2026-12-01 22:00 UTC": 1796166098.692636
   },
-  "balance": 1000.0,
+  "balance": 988.5,
   "open_positions": {
-    "ETHUSDT": {
-      "strategy": "EMA_STRATEGY",
-      "symbol": "ETHUSDT",
-      "side": "SHORT",
-      "entry_price": 1663.41,
-      "stop_loss": 1674.4994,
-      "target_1": 1652.3206,
-      "target_2": 1630.1418,
-      "margin_usd": 100.0,
-      "leverage": 15.0,
-      "opened_at_utc": "2026-12-01 23:01 UTC"
-    },
     "AVAXUSDT": {
       "strategy": "EMA_STRATEGY",
       "symbol": "AVAXUSDT",
