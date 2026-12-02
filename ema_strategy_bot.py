@@ -552,6 +552,7 @@ def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
         f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
         f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
         f"💼 Paper Balance: <code>${paper_bal:.2f}</code>"
+
     )
 
 
