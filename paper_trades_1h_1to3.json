@@ -1,0 +1,28 @@
+[
+  {
+    "trade_id": "BZ/USDT_LONG_2026-12-02 11:00:00+00:00",
+    "symbol": "BZ/USDT",
+    "side": "LONG",
+    "leverage": 10,
+    "entry": 96.36,
+    "sl": 95.08812,
+    "t1": 97.63188,
+    "t2": 100.17563999999999,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-02T12:24:59.784802+00:00"
+  },
+  {
+    "trade_id": "PAXG/USDT_LONG_2026-12-02 11:00:00+00:00",
+    "symbol": "PAXG/USDT",
+    "side": "LONG",
+    "leverage": 10,
+    "entry": 3629.48,
+    "sl": 3586.7553599999997,
+    "t1": 3672.2046400000004,
+    "t2": 3757.653920000001,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-02T12:25:02.970267+00:00"
+  }
+]
