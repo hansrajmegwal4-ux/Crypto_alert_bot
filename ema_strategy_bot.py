@@ -205,7 +205,7 @@ def send_telegram_chart(
     t2: float,
     title_text: str,
     caption: str,
-    stamp_status: str | None = None,  # "PASS", "FAIL", या None
+    stamp_status: str | None = None,
 ) -> None:
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         print("Telegram credentials missing; skipping chart send.")
@@ -533,7 +533,235 @@ def analyze_strategy(df: pd.DataFrame) -> dict | None:
         levels = build_trade_levels(entry, "SHORT")
         return {
             "side": "SHORT",
-            
+            "direction_badge": "🔴 SHORT (Extreme Squeeze DOWN Breakdown)",
+            "candle_time": str(c["timestamp"]),
+            "ema_9": ema9_curr,
+            "ema_20": ema20_curr,
+            "trail_exit": ema20_curr,
+            "rr_ratio": REWARD_RATIO,
+            **levels,
+        }
+
+    return None
+
+
+def open_ema_paper_trade(state: dict, symbol: str, setup: dict, df_ind: pd.DataFrame) -> float:
+    open_positions = state.setdefault("open_positions", {})
+    balance = float(state.get("balance", INITIAL_BALANCE))
+
+    if symbol in open_positions:
+        return balance
+
+    if balance < MARGIN_PER_TRADE:
+        print(f"[{symbol}] insufficient paper balance ({balance:.2f})")
+        return balance
+
+    entry_price = float(setup["entry"])
+    sl_price = float(setup["stop_loss"])
+    t1_price = float(setup["target_1"])
+    t2_price = float(setup["target_2"])
+    side = str(setup["side"])
+
+    open_positions[symbol] = {
+        "strategy": STRATEGY_NAME,
+        "symbol": symbol,
+        "side": side,
+        "entry_price": entry_price,
+        "stop_loss": sl_price,
+        "target_1": t1_price,
+        "target_2": t2_price,
+        "margin_usd": MARGIN_PER_TRADE,
+        "leverage": LEVERAGE,
+        "t1_hit": False,
+        "opened_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+    }
+
+    open_caption = (
+        f"{HEADER_NAME}\n"
+        f"🏦 EMA PAPER TRADE OPENED ({LEVERAGE:.0f}x)\n"
+        f"🪙 Pair: {format_pair_name(symbol)} | Side: {side}\n"
+        f"🎯 Entry: {entry_price:.4f}\n"
+        f"🛑 SL: {sl_price:.4f}\n"
+        f"✅ T1: {t1_price:.4f}\n"
+        f"🚀 T2: {t2_price:.4f}\n"
+        f"💼 Balance: ${balance:.2f}"
+    )
+    send_telegram_chart(
+        symbol=symbol,
+        df=df_ind,
+        entry=entry_price,
+        sl=sl_price,
+        t1=t1_price,
+        t2=t2_price,
+        title_text=f"PAPER TRADE OPENED ({side})",
+        caption=open_caption,
+        stamp_status=None,
+    )
+    return balance
+
+
+def check_ema_paper_trades(state: dict) -> None:
+    open_positions = state.get("open_positions", {})
+    if not open_positions:
+        return
+
+    balance = float(state.get("balance", INITIAL_BALANCE))
+    closed_symbols = []
+
+    for symbol, pos in open_positions.items():
+        try:
+            raw_df = fetch_ohlcv_df(symbol, TIMEFRAME, limit=60)
+            df_ind = add_indicators(raw_df)
+            latest = df_ind.iloc[-1]
+            high_p = float(latest["high"])
+            low_p = float(latest["low"])
+        except Exception as e:
+            print(f"[{symbol}] Open paper trade price fetch error: {e}")
+            continue
+
+        side = pos["side"]
+        entry = float(pos["entry_price"])
+        sl = float(pos["stop_loss"])
+        t1 = float(pos.get("target_1", entry))
+        t2 = float(pos.get("target_2"))
+        margin = float(pos.get("margin_usd", MARGIN_PER_TRADE))
+        lev = float(pos.get("leverage", LEVERAGE))
+        notional = margin * lev
+        qty = notional / entry
+
+        exit_price = None
+        exit_reason = None
+
+        if side == "LONG":
+            if high_p >= t2:
+                exit_price = t2
+                exit_reason = "TAKE_PROFIT"
+            else:
+                if not pos.get("t1_hit") and high_p >= t1:
+                    pos["t1_hit"] = True
+                    t1_caption = (
+                        f"{HEADER_NAME}\n"
+                        f"🏦 EMA PAPER TRADE UPDATE — TARGET 1 HIT ✅\n"
+                        f"🪙 Pair: {format_pair_name(symbol)} | Side: LONG\n"
+                        f"🎯 Entry: {entry:.4f} | T1: {t1:.4f}\n"
+                        f"🚀 Next T2: {t2:.4f} | SL: {sl:.4f}"
+                    )
+                    send_telegram_chart(
+                        symbol=symbol,
+                        df=df_ind,
+                        entry=entry,
+                        sl=sl,
+                        t1=t1,
+                        t2=t2,
+                        title_text="TARGET 1 HIT — LONG",
+                        caption=t1_caption,
+                        stamp_status=None,
+                    )
+                if low_p <= sl:
+                    exit_price = sl
+                    exit_reason = "STOP_LOSS"
+        else:
+            if low_p <= t2:
+                exit_price = t2
+                exit_reason = "TAKE_PROFIT"
+            else:
+                if not pos.get("t1_hit") and low_p <= t1:
+                    pos["t1_hit"] = True
+                    t1_caption = (
+                        f"{HEADER_NAME}\n"
+                        f"🏦 EMA PAPER TRADE UPDATE — TARGET 1 HIT ✅\n"
+                        f"🪙 Pair: {format_pair_name(symbol)} | Side: SHORT\n"
+                        f"🎯 Entry: {entry:.4f} | T1: {t1:.4f}\n"
+                        f"🚀 Next T2: {t2:.4f} | SL: {sl:.4f}"
+                    )
+                    send_telegram_chart(
+                        symbol=symbol,
+                        df=df_ind,
+                        entry=entry,
+                        sl=sl,
+                        t1=t1,
+                        t2=t2,
+                        title_text="TARGET 1 HIT — SHORT",
+                        caption=t1_caption,
+                        stamp_status=None,
+                    )
+                if high_p >= sl:
+                    exit_price = sl
+                    exit_reason = "STOP_LOSS"
+
+        if exit_reason is not None and exit_price is not None:
+            if side == "LONG":
+                gross_pnl = (exit_price - entry) * qty
+            else:
+                gross_pnl = (entry - exit_price) * qty
+
+            fee = (notional + (exit_price * qty)) * FEE_RATE
+            net_pnl = gross_pnl - fee
+            balance = round(balance + net_pnl, 2)
+            closed_symbols.append(symbol)
+
+            now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            append_trade_log(
+                {
+                    "closed_at_utc": now_str,
+                    "strategy": STRATEGY_NAME,
+                    "symbol": format_pair_name(symbol),
+                    "side": side,
+                    "entry_price": round(entry, 6),
+                    "stop_loss": round(sl, 6),
+                    "target_1": round(t1, 6),
+                    "target_2": round(t2, 6),
+                    "exit_price": round(exit_price, 6),
+                    "exit_reason": exit_reason,
+                    "margin_usd": margin,
+                    "leverage": lev,
+                    "gross_pnl_usd": round(gross_pnl, 2),
+                    "fee_usd": round(fee, 2),
+                    "net_pnl_usd": round(net_pnl, 2),
+                    "balance_after_usd": balance,
+                }
+            )
+
+            is_pass = exit_reason == "TAKE_PROFIT"
+            stamp = "PASS" if is_pass else "FAIL"
+            emoji = "🟢" if is_pass else "🔴"
+            status_text = "टारगेट (Target 2) हिट 🎉" if is_pass else "स्टॉप लॉस (SL) हिट 🛑"
+
+            close_msg = (
+                f"<b>{HEADER_NAME}</b>\n"
+                f"🏦 <b>EMA PAPER TRADE CLOSED</b> {emoji}\n"
+                f"📌 स्थिति: <b>{status_text}</b>\n"
+                f"🪙 Coin Pair: <code>{format_pair_name(symbol)}</code>\n"
+                f"🎯 Entry: <code>{entry:.4f}</code>\n"
+                f"🚪 Exit: <code>{exit_price:.4f}</code>\n"
+                f"💵 Net PnL: <b>{net_pnl:+.2f} USD</b> (Fees: ${fee:.2f})\n"
+                f"💼 EMA Paper Balance: <b>${balance:.2f}</b>\n"
+                f"🕒 {now_str}"
+            )
+            send_telegram_alert(close_msg)
+            send_telegram_chart(
+                symbol=symbol,
+                df=df_ind,
+                entry=entry,
+                sl=sl,
+                t1=t1,
+                t2=t2,
+                title_text=f"{status_text} ({side})",
+                caption=(
+                    f"{HEADER_NAME}\n"
+                    f"🏦 EMA PAPER TRADE CLOSED ({format_pair_name(symbol)} | {side})\n"
+                    f"🎯 Entry: {entry:.4f} → Exit: {exit_price:.4f}\n"
+                    f"💵 Net PnL: {net_pnl:+.2f} USD | Balance: ${balance:.2f}"
+                ),
+                stamp_status=stamp,
+            )
+
+    for sym in closed_symbols:
+        del open_positions[sym]
+
+    state["balance"] = balance
+
+
 def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
     pair = format_pair_name(symbol)
     return (
@@ -552,7 +780,6 @@ def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
         f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
         f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
         f"💼 Paper Balance: <code>${paper_bal:.2f}</code>"
-
     )
 
 
