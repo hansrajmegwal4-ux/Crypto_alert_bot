@@ -27,7 +27,8 @@
       "target_2": 6.37294,
       "margin_usd": 100.0,
       "leverage": 15.0,
-      "opened_at_utc": "2026-12-01 23:01 UTC"
+      "opened_at_utc": "2026-12-01 23:01 UTC",
+      "t1_hit": true
     }
   }
 }
