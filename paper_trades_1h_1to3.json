@@ -28,5 +28,31 @@
     "t1_hit": false,
     "status": "OPEN",
     "opened_at": "2026-12-02T12:25:02.970267+00:00"
+  },
+  {
+    "trade_id": "NEAR/USDT_LONG_2026-12-02 20:00:00+00:00",
+    "symbol": "NEAR/USDT",
+    "side": "LONG",
+    "leverage": 10,
+    "entry": 3.3442,
+    "sl": 3.0707676,
+    "t1": 3.6176323999999997,
+    "t2": 4.1644972,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-02T21:03:26.870619+00:00"
+  },
+  {
+    "trade_id": "SUI/USDT_LONG_2026-12-02 20:00:00+00:00",
+    "symbol": "SUI/USDT",
+    "side": "LONG",
+    "leverage": 10,
+    "entry": 0.6737,
+    "sl": 0.6631368,
+    "t1": 0.6842632,
+    "t2": 0.7053896,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-02T21:03:29.447776+00:00"
   }
 ]
