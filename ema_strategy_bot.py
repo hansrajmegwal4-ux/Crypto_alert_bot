@@ -534,3 +534,64 @@ def analyze_strategy(df: pd.DataFrame) -> dict | None:
         return {
             "side": "SHORT",
             
+def format_alert(symbol: str, setup: dict, paper_bal: float) -> str:
+    pair = format_pair_name(symbol)
+    return (
+        f"<b>{HEADER_NAME}</b>\n"
+        f"🏦 <b>NEW 9/20 EMA TRADING ALERT</b>\n"
+        f"🪙 Coin Pair: <code>{pair}</code>\n"
+        f"⏱ Timeframe: <code>{TIMEFRAME.upper()}</code>\n"
+        f"🧭 Direction: <b>{setup['direction_badge']}</b>\n"
+        f"🕯 Candle: <code>{setup['candle_time']}</code>\n"
+        f"📉 EMA Levels:\n"
+        f"• 9 EMA: <code>{setup['ema_9']:.4f}</code>\n"
+        f"• 20 EMA: <code>{setup['ema_20']:.4f}</code>\n"
+        f"🎯 Entry Price: <code>{setup['entry']:.4f}</code>\n"
+        f"🛑 Stop Loss: <code>{setup['stop_loss']:.4f}</code>\n"
+        f"💰 Take Profit Targets:\n"
+        f"• Target 1: <code>{setup['target_1']:.4f}</code>\n"
+        f"• Target 2 ({setup['rr_ratio']}R): <code>{setup['target_2']:.4f}</code>\n"
+        f"💼 Paper Balance: <code>${paper_bal:.2f}</code>"
+    )
+
+
+def run_once() -> None:
+    state = load_state()
+    check_ema_paper_trades(state)
+    save_state(state)
+
+    for symbol in SYMBOLS:
+        try:
+            df = fetch_ohlcv_df(symbol, TIMEFRAME, limit=120)
+            setup = analyze_strategy(df)
+            if setup:
+                candle_time = str(setup["candle_time"])
+                side = str(setup["side"])
+
+                fresh_state = load_state()
+                if is_already_sent(fresh_state, symbol, side, TIMEFRAME, candle_time):
+                    print(f"[{symbol}] Duplicate skipped for {side} | {candle_time}")
+                    continue
+
+                df_ind = add_indicators(df)
+                paper_bal = open_ema_paper_trade(state, symbol, setup, df_ind)
+                sent = send_telegram_alert(format_alert(symbol, setup, paper_bal))
+                if sent:
+                    mark_alert_sent(state, symbol, side, TIMEFRAME, candle_time)
+                    save_state(state)
+                else:
+                    print(f"[{symbol}] Telegram send failed.")
+            else:
+                print(f"[{symbol}] No setup matched.")
+        except Exception as e:
+            print(f"[{symbol}] Error: {e}")
+            time.sleep(0.25)
+
+        save_state(state)
+        time.sleep(0.25)
+
+    save_state(state)
+
+
+if __name__ == "__main__":
+    run_once()
