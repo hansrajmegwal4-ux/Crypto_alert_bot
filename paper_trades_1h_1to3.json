@@ -54,5 +54,31 @@
     "t1_hit": false,
     "status": "OPEN",
     "opened_at": "2026-12-02T21:03:29.447776+00:00"
+  },
+  {
+    "trade_id": "DASH/USDT_SHORT_2026-12-02 20:00:00+00:00",
+    "symbol": "DASH/USDT",
+    "side": "SHORT",
+    "leverage": 8,
+    "entry": 35.39,
+    "sl": 35.9217,
+    "t1": 34.8583,
+    "t2": 33.7949,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-02T21:05:31.640713+00:00"
+  },
+  {
+    "trade_id": "CL/USDT_LONG_2026-12-02 20:00:00+00:00",
+    "symbol": "CL/USDT",
+    "side": "LONG",
+    "leverage": 8,
+    "entry": 87.485,
+    "sl": 86.18328799999999,
+    "t1": 88.78671200000001,
+    "t2": 91.39013600000003,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-02T21:05:35.043235+00:00"
   }
 ]
