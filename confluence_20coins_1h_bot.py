@@ -1,0 +1,730 @@
+import csv
+import json
+import os
+from datetime import datetime, timezone
+import ccxt
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import requests
+
+
+# ==========================================
+# 1. STRATEGY, 20+ COINS & TELEGRAM CONFIG
+# ==========================================
+TIMEFRAME = "1h"
+EMA_FAST = 9
+EMA_MID = 13
+EMA_SLOW = 20
+BB_PERIOD = 20
+BB_STD = 2.0
+SPIKE_WICK_RATIO = 2.5
+LEVERAGE = 10
+RR_T1 = 1.0
+RR_T2 = 3.0
+
+# 5 में से पूरे 5 इंडिकेटर मैच होने पर ही सिग्नल / नोटिफिकेशन
+MIN_CONFLUENCE = 5
+MIN_VOL_RATIO = 1.3
+MIN_BODY_RATIO = 0.45
+
+# कम से कम 20 कॉइन्स की वॉचलिस्ट (1H लिक्विड/ट्रेंडिंग पेयर्स)
+SYMBOLS = [
+    "BTC/USDT",
+    "ETH/USDT",
+    "SOL/USDT",
+    "BIGTIME/USDT",
+    "BZ/USDT",
+    "NEAR/USDT",
+    "SUI/USDT",
+    "PAXG/USDT",
+    "LTC/USDT",
+    "XRP/USDT",
+    "BNB/USDT",
+    "ADA/USDT",
+    "AVAX/USDT",
+    "DOGE/USDT",
+    "LINK/USDT",
+    "DOT/USDT",
+    "TRX/USDT",
+    "TON/USDT",
+    "UNI/USDT",
+    "ATOM/USDT",
+]
+
+STATE_FILE = "alerts_1h_5of5_state.json"
+PAPER_STATE_FILE = "paper_trades_1h_5of5.json"
+PAPER_LOG_CSV = "paper_trades_1h_5of5_log.csv"
+
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID").strip()
+
+
+# ==========================================
+# 2. EXCHANGE & OHLCV DATA FETCHER (1H CLOSED)
+# ==========================================
+def init_exchanges() -> list[tuple[str, ccxt.Exchange]]:
+    exchanges = []
+    configs = [
+        ("KuCoin-Spot", ccxt.kucoin({"enableRateLimit": True})),
+        ("Binance-Spot", ccxt.binance({"enableRateLimit": True})),
+    ]
+    for label, ex in configs:
+        try:
+            ex.load_markets()
+            exchanges.append((label, ex))
+            print(f"[Connected] {label} ({len(ex.markets)} markets)")
+        except Exception as exc:
+            print(f"[Connection warning] {label}: {exc}")
+    return exchanges
+
+
+def fetch_symbol_ohlcv(symbol: str, exchanges: list[tuple[str, ccxt.Exchange]], limit: int = 120):
+    candidates = [symbol, f"{symbol.split('/')[0]}/USDT"] if "/" in symbol else [symbol]
+    for label, ex in exchanges:
+        for cand in candidates:
+            if cand in ex.markets:
+                try:
+                    ohlcv = ex.fetch_ohlcv(cand, timeframe=TIMEFRAME, limit=limit + 2)
+                    if ohlcv and len(ohlcv) >= 40:
+                        # अंतिम अधूरी/चलती कैंडल हटाकर केवल बंद कैंडल्स लें
+                        closed_ohlcv = ohlcv[:-1][-limit:]
+                        return closed_ohlcv, label
+                except Exception as exc:
+                    print(f"[Fetch Retry] {cand} on {label}: {exc}")
+
+    # Direct KuCoin REST fallback (1h closed candles)
+    try:
+        kc_sym = symbol.replace("/", "-")
+        url = f"https://api.kucoin.com/api/v1/market/candles?type=1hour&symbol={kc_sym}"
+        res = requests.get(url, timeout=15)
+        if res.status_code == 200:
+            rows = res.json().get("data", [])
+            if len(rows) >= 40:
+                rows = list(reversed(rows))
+                rows = rows[:-1][-limit:]
+                ohlcv = [
+                    [
+                        int(r[0]) * 1000,
+                        float(r[1]),
+                        float(r[3]),
+                        float(r[4]),
+                        float(r[2]),
+                        float(r[5]),
+                    ]
+                    for r in rows
+                ]
+                return ohlcv, "KuCoin-REST"
+    except Exception:
+        pass
+
+    return None, None
+
+
+# ==========================================
+# 3. INDICATORS (3 EMA, BB, RSI, MACD, VOL, ATR)
+# ==========================================
+def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    for col in ["open", "high", "low", "close", "volume"]:
+        out[col] = out[col].astype(float)
+
+    out["ema_9"] = out["close"].ewm(span=EMA_FAST, adjust=False).mean()
+    out["ema_13"] = out["close"].ewm(span=EMA_MID, adjust=False).mean()
+    out["ema_20"] = out["close"].ewm(span=EMA_SLOW, adjust=False).mean()
+
+    out["bb_mid"] = out["close"].rolling(window=BB_PERIOD).mean()
+    out["bb_std"] = out["close"].rolling(window=BB_PERIOD).std()
+    out["bb_upper"] = out["bb_mid"] + (BB_STD * out["bb_std"])
+    out["bb_lower"] = out["bb_mid"] - (BB_STD * out["bb_std"])
+    out["bb_width"] = (out["bb_upper"] - out["bb_lower"]) / out["bb_mid"].replace(0, np.nan)
+
+    delta = out["close"].diff()
+    gain = delta.where(delta > 0, 0.0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1 / 14, adjust=False).mean()
+    rs = gain / loss.replace(0, np.nan)
+    out["rsi"] = 100.0 - (100.0 / (1.0 + rs))
+    out["rsi"] = out["rsi"].fillna(50.0)
+
+    ema12 = out["close"].ewm(span=12, adjust=False).mean()
+    ema26 = out["close"].ewm(span=26, adjust=False).mean()
+    out["macd"] = ema12 - ema26
+    out["macd_signal"] = out["macd"].ewm(span=9, adjust=False).mean()
+    out["macd_hist"] = out["macd"] - out["macd_signal"]
+
+    out["vol_ma20"] = out["volume"].rolling(window=20).mean()
+
+    tr = pd.concat(
+        [
+            out["high"] - out["low"],
+            (out["high"] - out["close"].shift(1)).abs(),
+            (out["low"] - out["close"].shift(1)).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    out["atr"] = tr.rolling(window=14).mean()
+
+    return out
+
+
+# ==========================================
+# 4. CLEAN MARKET FILTER & STRICT 5/5 CONFLUENCE
+# ==========================================
+def is_spike_candle(candle: pd.Series, max_wick_to_body_ratio: float = SPIKE_WICK_RATIO) -> bool:
+    total_range = float(candle["high"]) - float(candle["low"])
+    if total_range <= 0:
+        return True
+
+    body = abs(float(candle["close"]) - float(candle["open"]))
+    upper_wick = float(candle["high"]) - max(float(candle["open"]), float(candle["close"]))
+    lower_wick = min(float(candle["open"]), float(candle["close"])) - float(candle["low"])
+
+    min_body = max(body, float(candle["close"]) * 0.0015)
+    body_ratio = body / total_range
+
+    if upper_wick > max_wick_to_body_ratio * min_body or lower_wick > max_wick_to_body_ratio * min_body:
+        return True
+    if body_ratio < MIN_BODY_RATIO:
+        return True
+    return False
+
+
+def is_clean_market_trade(candle: pd.Series, prev_candle: pd.Series, side: str, score: int) -> bool:
+    if is_spike_candle(candle, SPIKE_WICK_RATIO):
+        return False
+    if score < 5:
+        return False
+    vol_ma = float(candle["vol_ma20"])
+    if pd.isna(vol_ma) or vol_ma <= 0 or float(candle["volume"]) < vol_ma * MIN_VOL_RATIO:
+        return False
+    if pd.isna(candle["bb_width"]) or pd.isna(prev_candle["bb_width"]):
+        return False
+    if float(candle["bb_width"]) <= float(prev_candle["bb_width"]):
+        return False
+    if side == "LONG" and not (float(candle["close"]) > float(candle["open"])):
+        return False
+    if side == "SHORT" and not (float(candle["close"]) < float(candle["open"])):
+        return False
+    return True
+
+
+def evaluate_signal(df: pd.DataFrame) -> dict | None:
+    if len(df) < 35:
+        return None
+
+    c = df.iloc[-1]
+    prev = df.iloc[-2]
+    recent_bb_min = float(df["bb_width"].iloc[-12:-1].min())
+
+    required_cols = [
+        "bb_upper", "bb_lower", "bb_width",
+        "ema_9", "ema_13", "ema_20",
+        "rsi", "macd", "macd_signal", "macd_hist",
+        "vol_ma20", "atr",
+    ]
+    if any(pd.isna(c[col]) for col in required_cols):
+        return None
+
+    if is_spike_candle(c, SPIKE_WICK_RATIO) or is_spike_candle(prev, SPIKE_WICK_RATIO):
+        return None
+
+    close_p = float(c["close"])
+    vol_p = float(c["volume"])
+    vol_ma = float(c["vol_ma20"])
+    vol_ratio = (vol_p / vol_ma) if vol_ma > 0 else 0.0
+
+    # --- LONG: सभी 5 इंडिकेटर मैच होने चाहिए ---
+    long_points = []
+    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) <= recent_bb_min * 1.25:
+        long_points.append("1. BB Squeeze/Breakout UP")
+    if close_p > max(float(c["ema_9"]), float(c["ema_13"]), float(c["ema_20"])):
+        long_points.append("2. 3 EMA Bullish Close")
+    if float(c["rsi"]) >= 50.0 and float(c["rsi"]) >= float(prev["rsi"]):
+        long_points.append(f"3. RSI ({float(c['rsi']):.1f}) >= 50")
+    if float(c["macd"]) > float(c["macd_signal"]) or float(c["macd_hist"]) > float(prev["macd_hist"]):
+        long_points.append("4. MACD Bullish Shift")
+    if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
+        long_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
+
+    # --- SHORT: सभी 5 इंडिकेटर मैच होने चाहिए ---
+    short_points = []
+    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) <= recent_bb_min * 1.25:
+        short_points.append("1. BB Squeeze/Breakdown DOWN")
+    if close_p < min(float(c["ema_9"]), float(c["ema_13"]), float(c["ema_20"])):
+        short_points.append("2. 3 EMA Bearish Close")
+    if float(c["rsi"]) <= 50.0 and float(c["rsi"]) <= float(prev["rsi"]):
+        short_points.append(f"3. RSI ({float(c['rsi']):.1f}) <= 50")
+    if float(c["macd"]) < float(c["macd_signal"]) or float(c["macd_hist"]) < float(prev["macd_hist"]):
+        short_points.append("4. MACD Bearish Shift")
+    if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
+        short_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
+
+    entry = close_p
+    atr_buf = float(c["atr"]) * 1.2
+
+    if len(long_points) == 5:
+        if not is_clean_market_trade(c, prev, "LONG", len(long_points)):
+            return None
+        swing_low = float(df["low"].iloc[-6:-1].min())
+        sl = min(swing_low * 0.998, entry - atr_buf)
+        if sl >= entry:
+            sl = entry * 0.99
+        risk = entry - sl
+        if risk <= 0:
+            return None
+        return {
+            "side": "LONG",
+            "mode": "5-Point Confluence (5/5)",
+            "candle_time": str(c["timestamp"]),
+            "entry": entry,
+            "sl": sl,
+            "t1": entry + (risk * RR_T1),
+            "t2": entry + (risk * RR_T2),
+            "ema_9": float(c["ema_9"]),
+            "ema_20": float(c["ema_20"]),
+            "points": long_points,
+        }
+
+    if len(short_points) == 5:
+        if not is_clean_market_trade(c, prev, "SHORT", len(short_points)):
+            return None
+        swing_high = float(df["high"].iloc[-6:-1].max())
+        sl = max(swing_high * 1.002, entry + atr_buf)
+        if sl <= entry:
+            sl = entry * 1.01
+        risk = sl - entry
+        if risk <= 0:
+            return None
+        return {
+            "side": "SHORT",
+            "mode": "5-Point Confluence (5/5)",
+            "candle_time": str(c["timestamp"]),
+            "entry": entry,
+            "sl": sl,
+            "t1": entry - (risk * RR_T1),
+            "t2": entry - (risk * RR_T2),
+            "ema_9": float(c["ema_9"]),
+            "ema_20": float(c["ema_20"]),
+            "points": short_points,
+        }
+
+    return None
+
+
+# ==========================================
+# 5. STATE, PAPER TRADING & TELEGRAM
+# ==========================================
+def load_state() -> dict:
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def save_state(state: dict) -> None:
+    keys = list(state.keys())[-500:]
+    trimmed = {k: state[k] for k in keys}
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(trimmed, f, indent=2, ensure_ascii=False)
+
+
+def load_paper_trades() -> list[dict]:
+    if os.path.exists(PAPER_STATE_FILE):
+        try:
+            with open(PAPER_STATE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+        except Exception:
+            return []
+    return []
+
+
+def save_paper_trades(trades: list[dict]) -> None:
+    with open(PAPER_STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(trades, f, indent=2, ensure_ascii=False)
+
+
+def append_paper_trade_csv(trade: dict) -> None:
+    file_exists = os.path.exists(PAPER_LOG_CSV)
+    fieldnames = [
+        "trade_id", "symbol", "side", "leverage",
+        "entry", "sl", "t1", "t2", "exit_price",
+        "result", "rr_achieved", "opened_at", "closed_at",
+    ]
+    with open(PAPER_LOG_CSV, "a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow({k: trade.get(k, "") for k in fieldnames})
+
+
+def format_price(val: float) -> str:
+    if val >= 10:
+        return f"{val:.4f}"
+    if val >= 0.05:
+        return f"{val:.5f}"
+    return f"{val:.6f}"
+
+
+def send_telegram_message(text: str) -> None:
+    if "YOUR_TELEGRAM" in TELEGRAM_BOT_TOKEN or "YOUR_TELEGRAM" in TELEGRAM_CHAT_ID or not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print(f"[Telegram Preview]\n{text}\n{'-' * 40}")
+        return
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": text,
+    }
+    try:
+        resp = requests.post(url, json=payload, timeout=15)
+        resp.raise_for_status()
+    except Exception as exc:
+        print(f"Telegram मैसेज भेजने में त्रुटि: {exc}")
+
+
+def send_telegram_chart(
+    symbol: str,
+    df: pd.DataFrame,
+    entry: float,
+    sl: float,
+    t1: float,
+    t2: float,
+    title_text: str,
+    caption: str,
+    stamp_status: str | None = None,
+) -> None:
+    if "YOUR_TELEGRAM" in TELEGRAM_BOT_TOKEN or "YOUR_TELEGRAM" in TELEGRAM_CHAT_ID or not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print(f"[Telegram Chart Preview] {title_text} | Stamp={stamp_status}")
+        return
+
+    plt.style.use("dark_background")
+    fig, ax = plt.subplots(figsize=(10, 6), dpi=150)
+    fig.patch.set_facecolor("#0d1117")
+    ax.set_facecolor("#0d1117")
+
+    plot_df = df.tail(30).reset_index(drop=True)
+    x = range(len(plot_df))
+
+    for idx, row in plot_df.iterrows():
+        o, h, l, cl = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
+        color = "#26a69a" if cl >= o else "#ef5350"
+        ax.plot([idx, idx], [l, h], color=color, linewidth=1.2)
+        body_h = abs(cl - o) if abs(cl - o) > 0 else max(cl * 0.0005, 1e-6)
+        ax.bar(idx, body_h, bottom=min(o, cl), color=color, width=0.6)
+
+    if "ema_9" in plot_df.columns:
+        ax.plot(x, plot_df["ema_9"], color="#38bdf8", label="9 EMA", linewidth=1.2)
+    if "ema_20" in plot_df.columns:
+        ax.plot(x, plot_df["ema_20"], color="#f59e0b", label="20 EMA", linewidth=1.2)
+    if "bb_upper" in plot_df.columns and "bb_lower" in plot_df.columns:
+        ax.plot(x, plot_df["bb_upper"], color="#64748b", linestyle="--", linewidth=1.0)
+        ax.plot(x, plot_df["bb_lower"], color="#64748b", linestyle="--", linewidth=1.0)
+
+    ax.axhline(y=entry, color="#3b82f6", linestyle="-.", linewidth=1.3, label=f"Entry ({format_price(entry)})")
+    ax.axhline(y=sl, color="#ef5350", linestyle="--", linewidth=1.3, label=f"SL ({format_price(sl)})")
+    ax.axhline(y=t1, color="#10b981", linestyle=":", linewidth=1.3, label=f"T1 1:1 ({format_price(t1)})")
+    ax.axhline(y=t2, color="#fbbf24", linestyle="--", linewidth=1.4, label=f"T2 1:3 ({format_price(t2)})")
+
+    ax.set_title(f"हंसराज मेघवाल | {symbol} ({TIMEFRAME})\n{title_text}", fontsize=11, fontweight="bold")
+    ax.legend(loc="upper left", fontsize=8, framealpha=0.85)
+    ax.grid(True, color="#21262d", alpha=0.6)
+
+    if stamp_status and stamp_status.upper() in ("PASS", "FAIL"):
+        is_pass = stamp_status.upper() == "PASS"
+        stamp_text = "PASSED (1:3 TARGET HIT)" if is_pass else "FAILED (SL HIT)"
+        stamp_color = "#00e676" if is_pass else "#ff5252"
+        stamp_bg = "#0b3b24" if is_pass else "#3b0a0a"
+        ax.text(
+            0.64,
+            0.82,
+            stamp_text,
+            transform=ax.transAxes,
+            fontsize=11,
+            fontweight="bold",
+            color=stamp_color,
+            ha="center",
+            va="center",
+            rotation=10,
+            bbox=dict(boxstyle="round,pad=0.45", facecolor=stamp_bg, edgecolor=stamp_color, alpha=0.9),
+            zorder=20,
+        )
+
+    plt.tight_layout()
+    chart_path = f"chart_{symbol.replace('/', '_')}.png"
+    plt.savefig(chart_path, facecolor="#0d1117", edgecolor="none")
+    plt.close(fig)
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+    try:
+        with open(chart_path, "rb") as photo:
+            resp = requests.post(
+                url,
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1024]},
+                files={"photo": photo},
+                timeout=25,
+            )
+            resp.raise_for_status()
+    except Exception as exc:
+        print(f"चार्ट भेजने में त्रुटि: {exc}")
+    finally:
+        if os.path.exists(chart_path):
+            try:
+                os.remove(chart_path)
+            except Exception:
+                pass
+
+
+def format_alert(symbol: str, sig: dict, source_label: str) -> str:
+    direction_text = f"LONG ({sig['mode']})" if sig["side"] == "LONG" else f"SHORT ({sig['mode']})"
+    rules_txt = "\n".join([f"- {p}" for p in sig.get("points", [])])
+    return (
+        f"हंसराज मेघवाल\n"
+        f"1H 5/5 STRICT CONFLUENCE ALERT\n"
+        f"Coin: {symbol} ({source_label})\n"
+        f"Timeframe: {TIMEFRAME} | Leverage: {LEVERAGE}x | R:R: 1:{int(RR_T2)}\n"
+        f"Direction: {direction_text}\n"
+        f"Candle Close: {sig['candle_time']}\n"
+        f"Indicator Levels:\n"
+        f"- 9 EMA: {format_price(sig['ema_9'])}\n"
+        f"- 20 EMA: {format_price(sig['ema_20'])}\n"
+        f"{rules_txt}\n"
+        f"Entry Price: {format_price(sig['entry'])}\n"
+        f"Stop Loss: {format_price(sig['sl'])}\n"
+        f"Target 1 (1:1): {format_price(sig['t1'])}\n"
+        f"Target 2 (1:3): {format_price(sig['t2'])}"
+    )
+
+
+def open_paper_trade(symbol: str, sig: dict, source_label: str, df: pd.DataFrame) -> None:
+    trades = load_paper_trades()
+    for t in trades:
+        if t.get("status") == "OPEN" and t.get("symbol") == symbol and t.get("side") == sig["side"]:
+            return
+
+    trade_id = f"{symbol}_{sig['side']}_{sig['candle_time']}"
+    trade = {
+        "trade_id": trade_id,
+        "symbol": symbol,
+        "side": sig["side"],
+        "leverage": LEVERAGE,
+        "entry": float(sig["entry"]),
+        "sl": float(sig["sl"]),
+        "t1": float(sig["t1"]),
+        "t2": float(sig["t2"]),
+        "t1_hit": False,
+        "status": "OPEN",
+        "opened_at": datetime.now(timezone.utc).isoformat(),
+    }
+    trades.append(trade)
+    save_paper_trades(trades)
+
+    caption = (
+        f"हंसराज मेघवाल\n"
+        f"PAPER TRADE OPENED - 5/5 MATCH ({LEVERAGE}x | 1:{int(RR_T2)} R:R)\n"
+        f"Coin: {symbol} ({source_label}) | Side: {trade['side']}\n"
+        f"Entry: {format_price(trade['entry'])}\n"
+        f"SL: {format_price(trade['sl'])}\n"
+        f"T1 (1:1): {format_price(trade['t1'])}\n"
+        f"T2 (1:3): {format_price(trade['t2'])}"
+    )
+    print(f"[Paper Open] {trade_id}")
+    send_telegram_chart(
+        symbol=symbol,
+        df=df,
+        entry=trade["entry"],
+        sl=trade["sl"],
+        t1=trade["t1"],
+        t2=trade["t2"],
+        title_text=f"PAPER TRADE OPENED ({trade_id})",
+        caption=caption,
+        stamp_status=None,
+    )
+
+
+def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, pd.DataFrame]) -> None:
+    trades = load_paper_trades()
+    changed = False
+
+    for t in trades:
+        if t.get("status") != "OPEN":
+            continue
+
+        symbol = t.get("symbol")
+        candle = latest_candles.get(symbol)
+        df = latest_dfs.get(symbol)
+        if not candle or df is None:
+            continue
+
+        high_p = float(candle["high"])
+        low_p = float(candle["low"])
+        side = t.get("side")
+        entry = float(t["entry"])
+        sl = float(t["sl"])
+        t1 = float(t["t1"])
+        t2 = float(t["t2"])
+
+        if side == "LONG":
+            if high_p >= t2:
+                t["status"] = "CLOSED"
+                t["exit_price"] = t2
+                t["result"] = f"TARGET 2 HIT (1:{int(RR_T2)}) - PASSED"
+                t["rr_achieved"] = f"+1:{int(RR_T2)}"
+                t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                changed = True
+                append_paper_trade_csv(t)
+                caption = (
+                    f"हंसराज मेघवाल\n"
+                    f"PAPER TRADE COMPLETED - TARGET 2 1:{int(RR_T2)} HIT\n"
+                    f"Coin: {symbol} | Side: LONG ({LEVERAGE}x)\n"
+                    f"Entry: {format_price(entry)} -> Exit: {format_price(t2)}\n"
+                    f"Result: +1:{int(RR_T2)} Target Completed | Status: PASSED"
+                )
+                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 2 (1:{int(RR_T2)}) HIT - LONG", caption, "PASS")
+                continue
+
+            if not t.get("t1_hit") and high_p >= t1:
+                t["t1_hit"] = True
+                changed = True
+                caption = (
+                    f"हंसराज मेघवाल\n"
+                    f"PAPER TRADE UPDATE - TARGET 1 (1:1) HIT\n"
+                    f"Coin: {symbol} | Side: LONG ({LEVERAGE}x)\n"
+                    f"Entry: {format_price(entry)} | T1: {format_price(t1)}\n"
+                    f"Next T2 (1:{int(RR_T2)}): {format_price(t2)}"
+                )
+                send_telegram_chart(symbol, df, entry, sl, t1, t2, "TARGET 1 (1:1) HIT - LONG", caption, None)
+
+            if low_p <= sl:
+                t["status"] = "CLOSED"
+                t["exit_price"] = sl
+                t["result"] = "STOP LOSS HIT - FAILED"
+                t["rr_achieved"] = "-1:1"
+                t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                changed = True
+                append_paper_trade_csv(t)
+                caption = (
+                    f"हंसराज मेघवाल\n"
+                    f"PAPER TRADE COMPLETED - STOP LOSS HIT\n"
+                    f"Coin: {symbol} | Side: LONG ({LEVERAGE}x)\n"
+                    f"Entry: {format_price(entry)} -> Exit: {format_price(sl)}\n"
+                    f"Result: Stop Loss Hit | Status: FAILED"
+                )
+                send_telegram_chart(symbol, df, entry, sl, t1, t2, "STOP LOSS HIT - LONG", caption, "FAIL")
+
+        elif side == "SHORT":
+            if low_p <= t2:
+                t["status"] = "CLOSED"
+                t["exit_price"] = t2
+                t["result"] = f"TARGET 2 HIT (1:{int(RR_T2)}) - PASSED"
+                t["rr_achieved"] = f"+1:{int(RR_T2)}"
+                t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                changed = True
+                append_paper_trade_csv(t)
+                caption = (
+                    f"हंसराज मेघवाल\n"
+                    f"PAPER TRADE COMPLETED - TARGET 2 1:{int(RR_T2)} HIT\n"
+                    f"Coin: {symbol} | Side: SHORT ({LEVERAGE}x)\n"
+                    f"Entry: {format_price(entry)} -> Exit: {format_price(t2)}\n"
+                    f"Result: +1:{int(RR_T2)} Target Completed | Status: PASSED"
+                )
+                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 2 (1:{int(RR_T2)}) HIT - SHORT", caption, "PASS")
+                continue
+
+            if not t.get("t1_hit") and low_p <= t1:
+                t["t1_hit"] = True
+                changed = True
+                caption = (
+                    f"हंसराज मेघवाल\n"
+                    f"PAPER TRADE UPDATE - TARGET 1 (1:1) HIT\n"
+                    f"Coin: {symbol} | Side: SHORT ({LEVERAGE}x)\n"
+                    f"Entry: {format_price(entry)} | T1: {format_price(t1)}\n"
+                    f"Next T2 (1:{int(RR_T2)}): {format_price(t2)}"
+                )
+                send_telegram_chart(symbol, df, entry, sl, t1, t2, "TARGET 1 (1:1) HIT - SHORT", caption, None)
+
+            if high_p >= sl:
+                t["status"] = "CLOSED"
+                t["exit_price"] = sl
+                t["result"] = "STOP LOSS HIT - FAILED"
+                t["rr_achieved"] = "-1:1"
+                t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                changed = True
+                append_paper_trade_csv(t)
+                caption = (
+                    f"हंसराज मेघवाल\n"
+                    f"PAPER TRADE COMPLETED - STOP LOSS HIT\n"
+                    f"Coin: {symbol} | Side: SHORT ({LEVERAGE}x)\n"
+                    f"Entry: {format_price(entry)} -> Exit: {format_price(sl)}\n"
+                    f"Result: Stop Loss Hit | Status: FAILED"
+                )
+                send_telegram_chart(symbol, df, entry, sl, t1, t2, "STOP LOSS HIT - SHORT", caption, "FAIL")
+
+    if changed:
+        save_paper_trades(trades)
+
+
+# ==========================================
+# 6. MAIN BOT RUNNER
+# ==========================================
+def run_bot_once() -> None:
+    exchanges = init_exchanges()
+    if not exchanges:
+        raise RuntimeError("Exchange में कनेक्शन नहीं बन सका।")
+
+    state = load_state()
+    fetched_count = 0
+    latest_candles: dict[str, dict] = {}
+    latest_dfs: dict[str, pd.DataFrame] = {}
+
+    for symbol in SYMBOLS:
+        try:
+            ohlcv, source_label = fetch_symbol_ohlcv(symbol, exchanges)
+            if not ohlcv:
+                print(f"[Not Available] {symbol} के लिए OHLCV डेटा उपलब्ध नहीं है।")
+                continue
+
+            fetched_count += 1
+            df = pd.DataFrame(ohlcv, columns=["ts", "open", "high", "low", "close", "volume"])
+            df["timestamp"] = pd.to_datetime(df["ts"], unit="ms", utc=True)
+            df = calculate_indicators(df)
+
+            latest_closed = df.iloc[-1]
+            latest_candles[symbol] = {
+                "high": float(latest_closed["high"]),
+                "low": float(latest_closed["low"]),
+                "close": float(latest_closed["close"]),
+            }
+            latest_dfs[symbol] = df
+
+            sig = evaluate_signal(df)
+            if sig:
+                signal_key = f"{symbol}_{sig['side']}_{sig['candle_time']}"
+                if not state.get(signal_key):
+                    msg = format_alert(symbol, sig, source_label or "Spot")
+                    send_telegram_message(msg)
+                    open_paper_trade(symbol, sig, source_label or "Spot", df)
+                    state[signal_key] = True
+                    save_state(state)
+                    print(f"[5/5 Alert Sent] {signal_key} via {source_label}")
+                else:
+                    print(f"[Skip Duplicate] {signal_key}")
+            else:
+                print(f"[No 5/5 Signal] {symbol} ({TIMEFRAME}) via {source_label}")
+
+        except Exception as exc:
+            print(f"[Error] {symbol}: {exc}")
+
+    process_paper_trades(latest_candles, latest_dfs)
+
+    if fetched_count == 0:
+        raise RuntimeError("किसी भी कॉइन के लिए OHLCV डेटा प्राप्त नहीं हो सका।")
+
+
+if __name__ == "__main__":
+    print(f"1H 5/5 Strict Confluence Bot ({len(SYMBOLS)} Coins | {LEVERAGE}x | 1:{int(RR_T2)} R:R)")
+    run_bot_once()
