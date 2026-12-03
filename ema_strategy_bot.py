@@ -29,12 +29,8 @@ HEADER_NAME = f"🔱 {TRADER_NAME} 🔱"
 
 SYMBOLS = [
     "BTCUSDT",
-    "ETHUSDT",
     "SOLUSDT",
     "BNBUSDT",
-    "XRPUSDT",
-    "AVAXUSDT",
-    "LINKUSDT",
 ]
 
 TIMEFRAME = "1h"
