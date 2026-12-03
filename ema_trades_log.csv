@@ -1,3 +1,0 @@
-closed_at_utc,strategy,symbol,side,entry_price,stop_loss,target_1,target_2,exit_price,exit_reason,margin_usd,leverage,gross_pnl_usd,fee_usd,net_pnl_usd,balance_after_usd
-2026-12-02 04:21 UTC,EMA_STRATEGY,ETH/USDT,SHORT,1663.41,1674.4994,1652.3206,1630.1418,1674.4994,STOP_LOSS,100.0,15.0,-10.0,1.51,-11.5,988.5
-2026-12-02 08:01 UTC,EMA_STRATEGY,AVAX/USDT,SHORT,6.503,6.546353,6.459647,6.37294,6.546353,STOP_LOSS,100.0,15.0,-10.0,1.51,-11.5,977.0
