@@ -52,8 +52,12 @@
     "t1": 0.6842632,
     "t2": 0.7053896,
     "t1_hit": false,
-    "status": "OPEN",
-    "opened_at": "2026-12-02T21:03:29.447776+00:00"
+    "status": "CLOSED",
+    "opened_at": "2026-12-02T21:03:29.447776+00:00",
+    "exit_price": 0.6631368,
+    "result": "STOP LOSS HIT - FAILED",
+    "rr_achieved": "-1:1",
+    "closed_at": "2026-12-03T01:00:26.983258+00:00"
   },
   {
     "trade_id": "DASH/USDT_SHORT_2026-12-02 20:00:00+00:00",
@@ -93,5 +97,18 @@
     "t1_hit": false,
     "status": "OPEN",
     "opened_at": "2026-12-02T22:53:52.354358+00:00"
+  },
+  {
+    "trade_id": "SUI/USDT_SHORT_2026-12-02 23:00:00+00:00",
+    "symbol": "SUI/USDT",
+    "side": "SHORT",
+    "leverage": 10,
+    "entry": 0.6588,
+    "sl": 0.6804108,
+    "t1": 0.6371892000000001,
+    "t2": 0.5939676000000003,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-03T01:00:24.904823+00:00"
   }
 ]
