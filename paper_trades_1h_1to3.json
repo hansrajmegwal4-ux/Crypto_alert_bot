@@ -110,5 +110,18 @@
     "t1_hit": false,
     "status": "OPEN",
     "opened_at": "2026-12-03T01:00:24.904823+00:00"
+  },
+  {
+    "trade_id": "BZ/USDT_SHORT_2026-12-03 02:00:00+00:00",
+    "symbol": "BZ/USDT",
+    "side": "SHORT",
+    "leverage": 10,
+    "entry": 95.23,
+    "sl": 96.41412,
+    "t1": 94.04588000000001,
+    "t2": 91.67764000000003,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-03T03:37:39.450891+00:00"
   }
 ]
