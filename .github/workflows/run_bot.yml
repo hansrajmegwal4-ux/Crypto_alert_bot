@@ -37,6 +37,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add alerts_1h_5of5_state.json paper_trades_1h_5of5.json paper_trades_1h_5of5_log.csv || true
+          git add alerts_1h_5of5_state.json paper_trades_1h_1to3.json paper_trades_1h_1to3_log.csv || true
           git diff --staged --quiet || git commit -m "Update 1h 5/5 confluence state & paper trade logs [skip ci]"
           git push || true
