@@ -2,3 +2,4 @@ ccxt
 numpy
 pandas
 requests
+matplotlib
