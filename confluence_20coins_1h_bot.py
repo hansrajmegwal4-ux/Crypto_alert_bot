@@ -12,7 +12,7 @@ import requests
 # ==========================================
 # 1. STRATEGY, 20+ COINS & TELEGRAM CONFIG
 # ==========================================
-TIMEFRAME = "1H"
+TIMEFRAME = "1h"
 EMA_FAST = 9
 EMA_MID = 13
 EMA_SLOW = 20
@@ -28,7 +28,7 @@ MIN_CONFLUENCE = 5
 MIN_VOL_RATIO = 1.5
 MIN_BODY_RATIO = 0.45
 
-# कम से कम 20 कॉइन्स की सूची (1H सिग्नल/ट्रेडिंग तैयार)
+# कम से कम 20 कॉइन्स की सूची (1h सिग्नल/ट्रेडिंग तैयार)
 SYMBOLS = [
     "BTC/USDT",
     "ETH/USDT",
@@ -61,7 +61,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID")
 
 
 # ==========================================
-# 2. EXCHANGE & OHLCV DATA FETCHER (1H CLOSED)
+# 2. EXCHANGE & OHLCV DATA FETCHER (1h CLOSED)
 # ==========================================
 def init_exchanges() -> list[tuple[str, ccxt.Exchange]]:
     exchanges = []
