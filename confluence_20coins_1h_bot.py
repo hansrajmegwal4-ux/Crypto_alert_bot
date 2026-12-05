@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 import requests
 
-
 # ==========================================
 # 1. STRATEGY, 20+ COINS & TELEGRAM CONFIG
 # ==========================================
@@ -25,16 +24,16 @@ RR_T2 = 3.0
 
 # 5 में से पूरे 5 इंडिकेटर मैच होने पर ही सिग्नल / नोटिफिकेशन
 MIN_CONFLUENCE = 5
-MIN_VOL_RATIO = 1.5
+MIN_VOL_RATIO = 1.0
 MIN_BODY_RATIO = 0.45
 
-# कम से कम 20 कॉइन्स की सूची (1h सिग्नल/ट्रेडिंग तैयार)
+# कम से कम 20 कॉइन्स की सूची (1h सिग्नल/ट्रेडिंग के लिए)
 SYMBOLS = [
     "BTC/USDT",
     "ETH/USDT",
     "SOL/USDT",
     "BIGTIME/USDT",
-    "B2/USDT",
+    "BZ/USDT",
     "NEAR/USDT",
     "SUI/USDT",
     "PAXG/USDT",
@@ -52,7 +51,7 @@ SYMBOLS = [
     "ATOM/USDT",
 ]
 
-STATE_FILE = "alerts_1h_5ef5_state.json"
+STATE_FILE = "alerts_1h_5e5_state.json"
 PAPER_STATE_FILE = "paper_trades_1h_1to3.json"
 PAPER_LOG_CSV = "paper_trades_1h_1to3_log.csv"
 
@@ -61,7 +60,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID")
 
 
 # ==========================================
-# 2. EXCHANGE & OHLCV DATA FETCHER (1h CLOSED)
+# 2. EXCHANGE & OHLCV DATA FETCHER (1H CLOSED)
 # ==========================================
 def init_exchanges() -> list[tuple[str, ccxt.Exchange]]:
     exchanges = []
@@ -74,7 +73,7 @@ def init_exchanges() -> list[tuple[str, ccxt.Exchange]]:
             exchanges.append((label, ex))
             print(f"[Connected] {label} ({len(ex.markets)} markets)")
         except Exception as exc:
-            print(f"[Connection warning] {label}: {exc}")
+            print(f"[Connection Warning] {label}: {exc}")
     return exchanges
 
 
@@ -93,8 +92,8 @@ def fetch_symbol_ohlcv(symbol: str, exchanges: list[tuple[str, ccxt.Exchange]], 
 
     # Direct KuCoin REST fallback (1h closed candles)
     try:
-        kc_sym = symbol.replace("/", "-")
-        url = f"https://api.kucoin.com/api/v1/market/candles?type=1hour&symbol={kc_sym}"
+        kr_sym = symbol.replace("/", "-")
+        url = f"https://api.kucoin.com/api/v1/market/candles?type=1hour&symbol={kr_sym}"
         res = requests.get(url, timeout=15)
         if res.status_code == 200:
             rows = res.json().get("data", [])
@@ -230,28 +229,28 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
     vol_ma = float(c["vol_ma20"])
     vol_ratio = (vol_p / vol_ma) if vol_ma > 0 else 0.0
 
-    # --- LONG: सभी 5 इंडिकेटर मैच होने चाहिए ---
+    # LONG — सभी 5 नियम एक साथ पूरे होने चाहिए
     long_points = []
-    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) < float(df["bb_width"].iloc[-12:-1].min()):
+    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) == float(df["bb_width"].iloc[-12:-1]).min():
         long_points.append("1. BB Squeeze/Breakout UP")
     if close_p > max(float(c["ema_9"]), float(c["ema_13"]), float(c["ema_20"])) and float(c["ema_9"]) > float(c["ema_20"]):
         long_points.append("2. 3 EMA Bullish Close")
-    if float(c["rsi"]) >= 50.0 and float(c["rsi"]) > float(prev["rsi"]):
-        long_points.append(f"3. RSI ({float(c['rsi']):.1f}) >= 50")
-    if float(c["macd"]) > float(c["macd_signal"]) or float(c["macd_hist"]) > float(prev["macd_hist"]):
+    if float(prev["rsi"]) <= 50.0 and float(c["rsi"]) > float(prev["rsi"]):
+        long_points.append(f"3. RSI ({float(c['rsi']):.1f}) > 50")
+    if float(c["macd"]) > float(c["macd_signal"]) or (float(c["macd_hist"]) > float(prev["macd_hist"])):
         long_points.append("4. MACD Bullish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         long_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
 
-    # --- SHORT: सभी 5 इंडिकेटर मैच होने चाहिए ---
+    # SHORT — सभी 5 नियम एक साथ पूरे होने चाहिए
     short_points = []
-    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) < float(df["bb_width"].iloc[-12:-1].min()):
+    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) == float(df["bb_width"].iloc[-12:-1]).min():
         short_points.append("1. BB Squeeze/Breakout DOWN")
     if close_p < min(float(c["ema_9"]), float(c["ema_13"]), float(c["ema_20"])) and float(c["ema_9"]) < float(c["ema_20"]):
         short_points.append("2. 3 EMA Bearish Close")
-    if float(c["rsi"]) <= 50.0 and float(c["rsi"]) < float(prev["rsi"]):
-        short_points.append(f"3. RSI ({float(c['rsi']):.1f}) <= 50")
-    if float(c["macd"]) < float(c["macd_signal"]) or float(c["macd_hist"]) < float(prev["macd_hist"]):
+    if float(prev["rsi"]) >= 50.0 and float(c["rsi"]) < float(prev["rsi"]):
+        short_points.append(f"3. RSI ({float(c['rsi']):.1f}) < 50")
+    if float(c["macd"]) < float(c["macd_signal"]) or (float(c["macd_hist"]) < float(prev["macd_hist"])):
         short_points.append("4. MACD Bearish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         short_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
@@ -362,9 +361,17 @@ def append_paper_trade_csv(trade: dict) -> None:
 def format_price(val: float) -> str:
     if val >= 10:
         return f"{val:.4f}"
-    if val >= 0.05:
+    if val >= 0.01:
         return f"{val:.5f}"
     return f"{val:.6f}"
+
+
+def format_card_header() -> str:
+    return (
+        "╔══════════════════════╗\n"
+        "  💸 हंसराज मेघवाल 💸\n"
+        "╚══════════════════════╝\n"
+    )
 
 
 def send_telegram_message(text: str) -> None:
@@ -411,7 +418,7 @@ def send_telegram_chart(
         o, h, l, cl = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
         color = "#26a69a" if cl >= o else "#ef5350"
         ax.plot([idx, idx], [l, h], color=color, linewidth=1.2)
-        body_h = abs(cl - o) if abs(cl - o) > 0 else max(cl * 0.0005, 1e-8)
+        body_h = abs(cl - o) if abs(cl - o) > 0 else max(cl * 0.0005, 1e-6)
         ax.bar(idx, body_h, bottom=min(o, cl), color=color, width=0.6)
 
     if "ema_9" in plot_df.columns:
@@ -477,23 +484,15 @@ def send_telegram_chart(
 
 
 def format_alert(symbol: str, sig: dict, source_label: str) -> str:
-    direction_text = f"LONG ({sig['mode']})" if sig["side"] == "LONG" else f"SHORT ({sig['mode']})"
-    rules_txt = "\n".join(f"• {p}" for p in sig.get("points", []))
     return (
-        f"🏦 हंसराज मेघवाल 📂\n"
-        f"1H 5/5 STRICT CONFLUENCE ALERT\n"
-        f"Coin: {symbol} ({source_label})\n"
-        f"Timeframe: {TIMEFRAME} | Leverage: {LEVERAGE}x | R:R: 1:{int(RR_T1)} / 1:{int(RR_T2)}\n"
-        f"Direction: {direction_text}\n"
-        f"Candle Close: {sig['candle_time']}\n"
-        f"Indicator Levels:\n"
-        f"• 9 EMA: {format_price(sig['ema_9'])}\n"
-        f"• 20 EMA: {format_price(sig['ema_20'])}\n"
-        f"{rules_txt}\n"
-        f"Entry Price: {format_price(sig['entry'])}\n"
-        f"Stop Loss: {format_price(sig['sl'])}\n"
-        f"Target 1 (1:1): {format_price(sig['t1'])}\n"
-        f"Target 2 (1:3): {format_price(sig['t2'])}"
+        f"{format_card_header()}"
+        f"5/5 ✅ | {symbol} ({sig['side']} | {LEVERAGE}x)\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📍 Entry    : {format_price(sig['entry'])}\n"
+        f"🎯 T1 (1:1) : {format_price(sig['t1'])}\n"
+        f"🚀 T2 (1:3) : {format_price(sig['t2'])}\n"
+        f"🛑 SL       : {format_price(sig['sl'])}\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━"
     )
 
 
@@ -521,13 +520,14 @@ def open_paper_trade(symbol: str, sig: dict, source_label: str, df: pd.DataFrame
     save_paper_trades(trades)
 
     caption = (
-        f"🏦 हंसराज मेघवाल 📂\n"
-        f"PAPER TRADE OPENED - 5/5 MATCH ({LEVERAGE}x | 1:{int(RR_T2)} R:R)\n"
-        f"Coin: {symbol} ({source_label}) | Side: {trade['side']} ({LEVERAGE}x)\n"
-        f"Entry: {format_price(trade['entry'])}\n"
-        f"SL: {format_price(trade['sl'])}\n"
-        f"T1 (1:1): {format_price(trade['t1'])}\n"
-        f"T2 (1:3): {format_price(trade['t2'])}"
+        f"{format_card_header()}"
+        f"5/5 ✅ | {symbol} ({trade['side']} | {LEVERAGE}x)\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📍 Entry    : {format_price(trade['entry'])}\n"
+        f"🎯 T1 (1:1) : {format_price(trade['t1'])}\n"
+        f"🚀 T2 (1:3) : {format_price(trade['t2'])}\n"
+        f"🛑 SL       : {format_price(trade['sl'])}\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━"
     )
     print(f"[Paper Open] {trade_id}")
     send_telegram_chart(
@@ -574,12 +574,16 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                 t["closed_at"] = datetime.now(timezone.utc).isoformat()
                 changed = True
                 append_paper_trade_csv(t)
+                save_paper_trades(trades)
                 caption = (
-                    f"🏦 हंसराज मेघवाल 📂\n"
-                    f"PAPER TRADE COMPLETED - TARGET 2 (1:{int(RR_T2)}) HIT\n"
-                    f"Coin: {symbol} | Side: LONG ({LEVERAGE}x)\n"
-                    f"Entry: {format_price(entry)} -> Exit: {format_price(t2)}\n"
-                    f"Result: +1:{int(RR_T2)} Target Completed | Status: PASSED"
+                    f"{format_card_header()}"
+                    f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
+                    f"Status      : ✅ PASSED (T2 HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━"
                 )
                 send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 2 HIT ({t['trade_id']})", caption, "PASS")
                 continue
@@ -588,11 +592,13 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                 t["t1_hit"] = True
                 changed = True
                 caption = (
-                    f"🏦 हंसराज मेघवाल 📂\n"
-                    f"PAPER TRADE UPDATE - TARGET 1 (1:1) HIT\n"
-                    f"Coin: {symbol} | Side: LONG ({LEVERAGE}x)\n"
-                    f"Entry: {format_price(entry)} | T1: {format_price(t1)}\n"
-                    f"Next T2 (1:{int(RR_T2)}): {format_price(t2)}"
+                    f"{format_card_header()}"
+                    f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)} (HIT)\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━"
                 )
                 send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 1 HIT ({t['trade_id']})", caption, None)
 
@@ -605,11 +611,14 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                 changed = True
                 append_paper_trade_csv(t)
                 caption = (
-                    f"🏦 हंसराज मेघवाल 📂\n"
-                    f"PAPER TRADE COMPLETED - STOP LOSS HIT\n"
-                    f"Coin: {symbol} | Side: LONG ({LEVERAGE}x)\n"
-                    f"Entry: {format_price(entry)} -> Exit: {format_price(sl)}\n"
-                    f"Result: Stop Loss Hit | Status: FAILED"
+                    f"{format_card_header()}"
+                    f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
+                    f"Status      : ❌ FAILED (SL HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━"
                 )
                 send_telegram_chart(symbol, df, entry, sl, t1, t2, f"STOP LOSS HIT ({t['trade_id']})", caption, "FAIL")
 
@@ -622,12 +631,16 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                 t["closed_at"] = datetime.now(timezone.utc).isoformat()
                 changed = True
                 append_paper_trade_csv(t)
+                save_paper_trades(trades)
                 caption = (
-                    f"🏦 हंसराज मेघवाल 📂\n"
-                    f"PAPER TRADE COMPLETED - TARGET 2 (1:{int(RR_T2)}) HIT\n"
-                    f"Coin: {symbol} | Side: SHORT ({LEVERAGE}x)\n"
-                    f"Entry: {format_price(entry)} -> Exit: {format_price(t2)}\n"
-                    f"Result: +1:{int(RR_T2)} Target Completed | Status: PASSED"
+                    f"{format_card_header()}"
+                    f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
+                    f"Status      : ✅ PASSED (T2 HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━"
                 )
                 send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 2 HIT ({t['trade_id']})", caption, "PASS")
                 continue
@@ -636,11 +649,13 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                 t["t1_hit"] = True
                 changed = True
                 caption = (
-                    f"🏦 हंसराज मेघवाल 📂\n"
-                    f"PAPER TRADE UPDATE - TARGET 1 (1:1) HIT\n"
-                    f"Coin: {symbol} | Side: SHORT ({LEVERAGE}x)\n"
-                    f"Entry: {format_price(entry)} | T1: {format_price(t1)}\n"
-                    f"Next T2 (1:{int(RR_T2)}): {format_price(t2)}"
+                    f"{format_card_header()}"
+                    f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)} (HIT)\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━"
                 )
                 send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 1 HIT ({t['trade_id']})", caption, None)
 
@@ -653,11 +668,14 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                 changed = True
                 append_paper_trade_csv(t)
                 caption = (
-                    f"🏦 हंसराज मेघवाल 📂\n"
-                    f"PAPER TRADE COMPLETED - STOP LOSS HIT\n"
-                    f"Coin: {symbol} | Side: SHORT ({LEVERAGE}x)\n"
-                    f"Entry: {format_price(entry)} -> Exit: {format_price(sl)}\n"
-                    f"Result: Stop Loss Hit | Status: FAILED"
+                    f"{format_card_header()}"
+                    f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
+                    f"Status      : ❌ FAILED (SL HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━"
                 )
                 send_telegram_chart(symbol, df, entry, sl, t1, t2, f"STOP LOSS HIT ({t['trade_id']})", caption, "FAIL")
 
@@ -671,7 +689,7 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
 def run_bot_once() -> None:
     exchanges = init_exchanges()
     if not exchanges:
-        raise RuntimeError("Exchange से कनेक्शन नहीं बन सका।")
+        raise RuntimeError("Exchange से कनेक्शन नहीं बन सका")
 
     state = load_state()
     fetched_count = 0
@@ -682,7 +700,7 @@ def run_bot_once() -> None:
         try:
             ohlcv, source_label = fetch_symbol_ohlcv(symbol, exchanges)
             if not ohlcv:
-                print(f"[Not Available] {symbol} के लिए OHLCV डेटा उपलब्ध नहीं है।")
+                print(f"[Not Available] {symbol} के लिए OHLCV डेटा उपलब्ध नहीं है")
                 continue
 
             fetched_count += 1
@@ -720,7 +738,7 @@ def run_bot_once() -> None:
     save_state(state)
 
     if fetched_count == 0:
-        raise RuntimeError("किसी भी कॉइन के लिए OHLCV डेटा प्राप्त नहीं हो सका।")
+        raise RuntimeError("किसी भी कॉइन के लिए OHLCV डेटा प्राप्त नहीं हो सका")
 
 
 if __name__ == "__main__":
