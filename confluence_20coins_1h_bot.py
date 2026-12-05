@@ -47,7 +47,7 @@ SYMBOLS = [
     "LINK/USDT",
     "DOT/USDT",
     "TRX/USDT",
-    "TON/USDT",
+    "INJ/USDT",
     "UNI/USDT",
     "ATOM/USDT",
 ]
