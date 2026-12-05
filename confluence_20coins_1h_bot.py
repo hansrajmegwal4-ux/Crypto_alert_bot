@@ -33,7 +33,7 @@ SYMBOLS = [
     "ETH/USDT",
     "SOL/USDT",
     "BIGTIME/USDT",
-    "BZ/USDT",
+    "ARB/USDT",
     "NEAR/USDT",
     "SUI/USDT",
     "PAXG/USDT",
@@ -57,6 +57,12 @@ PAPER_LOG_CSV = "paper_trades_1h_1to3_log.csv"
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID")
+
+
+def _to_float(val) -> float:
+    if isinstance(val, pd.Series):
+        val = val.iloc[-1]
+    return float(val)
 
 
 # ==========================================
@@ -168,15 +174,20 @@ def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
 # 4. CLEAN MARKET FILTER & STRICT 5/5 CONFLUENCE
 # ==========================================
 def is_spike_candle(candle: pd.Series, max_wick_to_body_ratio: float = SPIKE_WICK_RATIO) -> bool:
-    total_range = float(candle["high"]) - float(candle["low"])
+    high_v = _to_float(candle["high"])
+    low_v = _to_float(candle["low"])
+    open_v = _to_float(candle["open"])
+    close_v = _to_float(candle["close"])
+
+    total_range = high_v - low_v
     if total_range <= 0:
         return True
 
-    body = abs(float(candle["close"]) - float(candle["open"]))
-    upper_wick = float(candle["high"]) - max(float(candle["open"]), float(candle["close"]))
-    lower_wick = min(float(candle["open"]), float(candle["close"])) - float(candle["low"])
+    body = abs(close_v - open_v)
+    upper_wick = high_v - max(open_v, close_v)
+    lower_wick = min(open_v, close_v) - low_v
 
-    min_body = max(body, float(candle["close"]) * 0.0015)
+    min_body = max(body, close_v * 0.0015)
     body_ratio = body / total_range
 
     if upper_wick > max_wick_to_body_ratio * min_body or lower_wick > max_wick_to_body_ratio * min_body:
@@ -191,16 +202,21 @@ def is_clean_market_trade(candle: pd.Series, prev_candle: pd.Series, side: str, 
         return False
     if score < 5:
         return False
-    vol_ma = float(candle["vol_ma20"])
-    if pd.isna(vol_ma) or vol_ma <= 0 or float(candle["volume"]) < vol_ma * MIN_VOL_RATIO:
+    vol_ma = _to_float(candle["vol_ma20"])
+    vol_v = _to_float(candle["volume"])
+    if pd.isna(vol_ma) or vol_ma <= 0 or vol_v < vol_ma * MIN_VOL_RATIO:
         return False
-    if pd.isna(candle["bb_width"]) or pd.isna(prev_candle["bb_width"]):
+    bb_w = _to_float(candle["bb_width"])
+    prev_bb_w = _to_float(prev_candle["bb_width"])
+    if pd.isna(bb_w) or pd.isna(prev_bb_w):
         return False
-    if float(candle["bb_width"]) <= float(prev_candle["bb_width"]):
+    if bb_w <= prev_bb_w:
         return False
-    if side == "LONG" and not (float(candle["close"]) > float(candle["open"])):
+    open_v = _to_float(candle["open"])
+    close_v = _to_float(candle["close"])
+    if side == "LONG" and not (close_v > open_v):
         return False
-    if side == "SHORT" and not (float(candle["close"]) < float(candle["open"])):
+    if side == "SHORT" and not (close_v < open_v):
         return False
     return True
 
@@ -218,50 +234,63 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
         "rsi", "macd", "macd_signal", "macd_hist",
         "vol_ma20", "atr",
     ]
-    if any(pd.isna(c[col]) for col in required_cols):
+    if any(pd.isna(_to_float(c[col])) for col in required_cols):
         return None
 
     if is_spike_candle(c, SPIKE_WICK_RATIO) or is_spike_candle(prev, SPIKE_WICK_RATIO):
         return None
 
-    close_p = float(c["close"])
-    vol_p = float(c["volume"])
-    vol_ma = float(c["vol_ma20"])
+    close_p = _to_float(c["close"])
+    vol_p = _to_float(c["volume"])
+    vol_ma = _to_float(c["vol_ma20"])
     vol_ratio = (vol_p / vol_ma) if vol_ma > 0 else 0.0
+
+    c_bb_w = _to_float(c["bb_width"])
+    prev_bb_w = _to_float(prev["bb_width"])
+    min_bb_w = _to_float(df["bb_width"].iloc[-12:-1].min())
+    ema9_v = _to_float(c["ema_9"])
+    ema13_v = _to_float(c["ema_13"])
+    ema20_v = _to_float(c["ema_20"])
+    rsi_v = _to_float(c["rsi"])
+    prev_rsi_v = _to_float(prev["rsi"])
+    macd_v = _to_float(c["macd"])
+    macd_sig_v = _to_float(c["macd_signal"])
+    macd_hist_v = _to_float(c["macd_hist"])
+    prev_macd_hist_v = _to_float(prev["macd_hist"])
 
     # LONG — सभी 5 नियम एक साथ पूरे होने चाहिए
     long_points = []
-    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) == float(df["bb_width"].iloc[-12:-1]).min():
+    if c_bb_w > prev_bb_w and prev_bb_w == min_bb_w:
         long_points.append("1. BB Squeeze/Breakout UP")
-    if close_p > max(float(c["ema_9"]), float(c["ema_13"]), float(c["ema_20"])) and float(c["ema_9"]) > float(c["ema_20"]):
+    if close_p > max(ema9_v, ema13_v, ema20_v) and ema9_v > ema20_v:
         long_points.append("2. 3 EMA Bullish Close")
-    if float(prev["rsi"]) <= 50.0 and float(c["rsi"]) > float(prev["rsi"]):
-        long_points.append(f"3. RSI ({float(c['rsi']):.1f}) > 50")
-    if float(c["macd"]) > float(c["macd_signal"]) or (float(c["macd_hist"]) > float(prev["macd_hist"])):
+    if prev_rsi_v <= 50.0 and rsi_v > prev_rsi_v:
+        long_points.append(f"3. RSI ({rsi_v:.1f}) > 50")
+    if macd_v > macd_sig_v or (macd_hist_v > prev_macd_hist_v):
         long_points.append("4. MACD Bullish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         long_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
 
     # SHORT — सभी 5 नियम एक साथ पूरे होने चाहिए
     short_points = []
-    if float(c["bb_width"]) > float(prev["bb_width"]) and float(prev["bb_width"]) == float(df["bb_width"].iloc[-12:-1]).min():
+    if c_bb_w > prev_bb_w and prev_bb_w == min_bb_w:
         short_points.append("1. BB Squeeze/Breakout DOWN")
-    if close_p < min(float(c["ema_9"]), float(c["ema_13"]), float(c["ema_20"])) and float(c["ema_9"]) < float(c["ema_20"]):
+    if close_p < min(ema9_v, ema13_v, ema20_v) and ema9_v < ema20_v:
         short_points.append("2. 3 EMA Bearish Close")
-    if float(prev["rsi"]) >= 50.0 and float(c["rsi"]) < float(prev["rsi"]):
-        short_points.append(f"3. RSI ({float(c['rsi']):.1f}) < 50")
-    if float(c["macd"]) < float(c["macd_signal"]) or (float(c["macd_hist"]) < float(prev["macd_hist"])):
+    if prev_rsi_v >= 50.0 and rsi_v < prev_rsi_v:
+        short_points.append(f"3. RSI ({rsi_v:.1f}) < 50")
+    if macd_v < macd_sig_v or (macd_hist_v < prev_macd_hist_v):
         short_points.append("4. MACD Bearish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         short_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
 
     entry = close_p
-    atr_buf = float(c["atr"]) * 1.2
+    atr_buf = _to_float(c["atr"]) * 1.2
 
     if len(long_points) == 5:
         if not is_clean_market_trade(c, prev, "LONG", len(long_points)):
             return None
-        swing_low = float(df["low"].iloc[-6:-1].min())
+        swing_low = _to_float(df["low"].iloc[-6:-1].min())
         sl = min(swing_low * 0.998, entry - atr_buf)
         if sl >= entry:
             sl = entry * 0.99
@@ -276,15 +305,15 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
             "sl": sl,
             "t1": entry + (risk * RR_T1),
             "t2": entry + (risk * RR_T2),
-            "ema_9": float(c["ema_9"]),
-            "ema_20": float(c["ema_20"]),
+            "ema_9": ema9_v,
+            "ema_20": ema20_v,
             "points": long_points,
         }
 
     if len(short_points) == 5:
         if not is_clean_market_trade(c, prev, "SHORT", len(short_points)):
             return None
-        swing_high = float(df["high"].iloc[-6:-1].max())
+        swing_high = _to_float(df["high"].iloc[-6:-1].max())
         sl = max(swing_high * 1.002, entry + atr_buf)
         if sl <= entry:
             sl = entry * 1.01
@@ -299,8 +328,8 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
             "sl": sl,
             "t1": entry - (risk * RR_T1),
             "t2": entry - (risk * RR_T2),
-            "ema_9": float(c["ema_9"]),
-            "ema_20": float(c["ema_20"]),
+            "ema_9": ema9_v,
+            "ema_20": ema20_v,
             "points": short_points,
         }
 
@@ -710,9 +739,9 @@ def run_bot_once() -> None:
 
             latest_closed = df.iloc[-1]
             latest_candles[symbol] = {
-                "high": float(latest_closed["high"]),
-                "low": float(latest_closed["low"]),
-                "close": float(latest_closed["close"]),
+                "high": _to_float(latest_closed["high"]),
+                "low": _to_float(latest_closed["low"]),
+                "close": _to_float(latest_closed["close"]),
             }
             latest_dfs[symbol] = df
 
