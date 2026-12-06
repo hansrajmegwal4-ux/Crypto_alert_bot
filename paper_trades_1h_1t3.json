@@ -11,5 +11,18 @@
     "t1_hit": false,
     "status": "OPEN",
     "opened_at": "2026-12-06T10:01:40.038969+00:00"
+  },
+  {
+    "trade_id": "BTC/USDT_LONG_2026-12-06 10:00:00+00:00",
+    "symbol": "BTC/USDT",
+    "side": "LONG",
+    "leverage": 10,
+    "entry": 44956.83,
+    "sl": 43333.16,
+    "t1": 46580.5,
+    "t2": 49827.84,
+    "t1_hit": false,
+    "status": "OPEN",
+    "opened_at": "2026-12-06T11:01:28.406901+00:00"
   }
 ]
