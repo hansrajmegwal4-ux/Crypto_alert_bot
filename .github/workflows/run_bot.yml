@@ -42,5 +42,5 @@ jobs:
               git add -f "$f" || true
             fi
           done
-          git diff --staged --quiet || git commit -m "Update 1h 5/5 confluence state & paper trade logs [skip ci]"
+          git diff --staged --quiet || git commit -m "Update 1H 5/5 confluence state & paper trade logs [skip ci]"
           git push || true
