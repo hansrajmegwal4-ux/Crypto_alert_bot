@@ -397,6 +397,7 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
     macd_v = _to_float(c["macd"])
     macd_sig_v = _to_float(c["macd_signal"])
     macd_hist_v = _to_float(c["macd_hist"])
+    prev_macd_hist_v = _to_float(prev["macd_hist"])
 
     long_points = []
     if c_bb_w > prev_bb_w and prev_bb_w <= min_bb_w:
@@ -405,7 +406,7 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
         long_points.append("2. 3 EMA Bullish Close")
     if prev_rsi_v >= 50.0 and rsi_v > prev_rsi_v:
         long_points.append(f"3. RSI ({rsi_v:.1f} > 50)")
-    if macd_v > macd_sig_v and macd_hist_v > _to_float(prev["macd_hist"]):
+    if macd_v > macd_sig_v and macd_hist_v > prev_macd_hist_v:
         long_points.append("4. MACD Bullish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         long_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
@@ -417,7 +418,7 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
         short_points.append("2. 3 EMA Bearish Close")
     if prev_rsi_v <= 50.0 and rsi_v < prev_rsi_v:
         short_points.append(f"3. RSI ({rsi_v:.1f} < 50)")
-    if macd_v < macd_sig_v and macd_hist_v < _to_float(prev["macd_hist"]):
+    if macd_v < macd_sig_v and macd_hist_v < prev_macd_hist_v:
         short_points.append("4. MACD Bearish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         short_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
@@ -733,6 +734,21 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
         symbol = t.get("symbol")
         candle = latest_candles.get(symbol)
         df = latest_dfs.get(symbol)
+
+        if (not candle or df is None) and symbol:
+            ohlcv, _ = fetch_coindcx_ohlcv(symbol)
+            if ohlcv:
+                fetched_df = pd.DataFrame(ohlcv, columns=["ts", "open", "high", "low", "close", "volume"])
+                fetched_df["timestamp"] = pd.to_datetime(fetched_df["ts"], unit="ms", utc=True)
+                fetched_df = calculate_indicators(fetched_df)
+                last_c = fetched_df.iloc[-1]
+                candle = {
+                    "high": _to_float(last_c["high"]),
+                    "low": _to_float(last_c["low"]),
+                    "close": _to_float(last_c["close"]),
+                }
+                df = fetched_df
+
         if not candle or df is None:
             continue
 
