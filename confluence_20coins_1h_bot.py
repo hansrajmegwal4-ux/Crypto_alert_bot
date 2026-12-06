@@ -11,9 +11,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-# ==================================================
-# 1. STRATEGY, COINDCX ALGO, 20+ COINS & TELEGRAM CONFIG
-# ==================================================
+# ==================== 1. STRATEGY, COINDCX ALGO, 20 COINS & TELEGRAM CONFIG ====================
 TIMEFRAME = "1h"
 EMA_FAST = 9
 EMA_MID = 13
@@ -32,10 +30,11 @@ MIN_VOL_RATIO = 1.0
 
 # CoinDCX Algo Trading Controls
 ENABLE_COINDCX_ALGO = True
-DRY_RUN = True  # पहले True रखें ताकि असली ऑर्डर जाने से पहले लॉग/अलर्ट चेक हो सके
-MARGIN_PER_TRADE_USDT = 10.0  # प्रति ट्रेड मार्जिन (अपनी जरूरत के अनुसार बदलें)
+DRY_RUN = os.getenv("DRY_RUN", "true").strip().lower() in ("1", "true", "yes")
+MARGIN_PER_TRADE_USDT = float(os.getenv("MARGIN_PER_TRADE_USDT", "10.0"))
+
 COINDCX_BASE_URL = "https://api.coindcx.com"
-COINDCX_PUBLIC_CANDLES_URL = "https://public.coindcx.com/market_data/candles/"
+COINDCX_PUBLIC_CANDLES_URL = "https://public.coindcx.com/market_data/candles"
 COINDCX_ORDER_CREATE_URL = f"{COINDCX_BASE_URL}/exchange/v1/derivatives/futures/orders/create"
 
 COINDCX_API_KEY = os.getenv("COINDCX_API_KEY", "").strip()
@@ -64,7 +63,6 @@ SYMBOLS = [
     "ATOM/USDT",
 ]
 
-# CoinDCX Futures Pair Mapping (अपने CoinDCX मार्केट लिस्ट के अनुसार पेयर कोड verify करें)
 COINDCX_PAIR_MAP = {
     "BTC/USDT": "B-BTC_USDT",
     "ETH/USDT": "B-ETH_USDT",
@@ -88,12 +86,12 @@ COINDCX_PAIR_MAP = {
     "ATOM/USDT": "B-ATOM_USDT",
 }
 
-STATE_FILE = "alerts_1h_5e5_state.json"
-PAPER_STATE_FILE = "paper_trades_1h_1t3.json"
-PAPER_LOG_CSV = "paper_trades_1h_1t3.csv"
+STATE_FILE = os.getenv("STATE_FILE", "alerts_1h_5ef5_state.json").strip()
+PAPER_STATE_FILE = os.getenv("PAPER_STATE_FILE", "paper_trades_1h_1to3.json").strip()
+PAPER_LOG_CSV = os.getenv("PAPER_LOG_CSV", "paper_trades_1h_1to3.csv").strip()
 
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID").strip()
 
 
 def _to_float(val) -> float:
@@ -109,9 +107,7 @@ def get_coindcx_pair(symbol: str) -> str:
     return f"B-{base}_{quote}"
 
 
-# ==================================================
-# 2. COINDCX OHLCV DATA FETCHER (1H CLOSED)
-# ==================================================
+# ==================== 2. COINDCX OHLCV DATA FETCHER (1H CLOSED) ====================
 def fetch_coindcx_ohlcv(symbol: str, limit: int = 120):
     pair = get_coindcx_pair(symbol)
     fetch_limit = min(max(limit + 5, 60), 1000)
@@ -140,14 +136,15 @@ def fetch_coindcx_ohlcv(symbol: str, limit: int = 120):
             parsed = []
             for r in rows:
                 if isinstance(r, dict):
-                    ts_raw = r.get("time") or r.get("ts") or r.get("startTime")
+                    ts_raw = r.get("time") or r.get("ts") or r.get("start_time")
                     o_val = r.get("open")
                     h_val = r.get("high")
                     l_val = r.get("low")
                     c_val = r.get("close")
                     v_val = r.get("volume", 0.0)
-                elif isinstance(r, (list, tuple)) and len(r) >= 6:
-                    ts_raw, o_val, h_val, l_val, c_val, v_val = r[:6]
+                elif isinstance(r, (list, tuple)) and len(r) >= 5:
+                    ts_raw, o_val, h_val, l_val, c_val = r[:5]
+                    v_val = r[5] if len(r) > 5 else 0.0
                 else:
                     continue
 
@@ -158,35 +155,29 @@ def fetch_coindcx_ohlcv(symbol: str, limit: int = 120):
                 if ts_ms < 10**12:
                     ts_ms *= 1000
 
-                parsed.append(
-                    [
-                        ts_ms,
-                        float(o_val),
-                        float(h_val),
-                        float(l_val),
-                        float(c_val),
-                        float(v_val or 0.0),
-                    ]
-                )
+                parsed.append([
+                    ts_ms,
+                    float(o_val),
+                    float(h_val),
+                    float(l_val),
+                    float(c_val),
+                    float(v_val or 0.0),
+                ])
 
             if len(parsed) < 40:
                 continue
 
-            # समय के अनुसार सॉर्ट करें ताकि आखिरी कैंडल चालू/ताज़ा कैंडल हो और [:-1] बंद कैंडल मिले
             parsed.sort(key=lambda x: x[0])
             closed_ohlcv = parsed[:-1][-limit:]
             if len(closed_ohlcv) >= 35:
                 return closed_ohlcv, f"CoinDCX ({pair})"
-
         except Exception as exc:
             print(f"[CoinDCX Fetch Retry] {symbol} ({pair}) on {url}: {exc}")
 
     return None, None
 
 
-# ==================================================
-# 3. COINDCX FUTURES ORDER EXECUTION (DRY_RUN / LIVE)
-# ==================================================
+# ==================== 3. COINDCX FUTURES ORDER EXECUTION (DRY_RUN / LIVE) ====================
 def place_coindcx_order(symbol: str, sig: dict) -> dict:
     pair = get_coindcx_pair(symbol)
     side_api = "buy" if sig["side"] == "LONG" else "sell"
@@ -258,15 +249,12 @@ def place_coindcx_order(symbol: str, sig: dict) -> dict:
         res_data = resp.json()
         print(f"[CoinDCX Order Placed] {pair} ({sig['side']}): {res_data}")
         return {"status": "PLACED", "response": res_data}
-
     except Exception as exc:
         print(f"[CoinDCX Order Error] {pair} ({sig['side']}): {exc}")
         return {"status": "ERROR", "error": str(exc)}
 
 
-# ==================================================
-# 4. INDICATORS (5 EMA, BB, RSI, MACD, VOL, ATR)
-# ==================================================
+# ==================== 4. INDICATORS (3 EMA, BB, RSI, MACD, VOL, ATR) ====================
 def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     for col in ["open", "high", "low", "close", "volume"]:
@@ -280,7 +268,7 @@ def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out["bb_std"] = out["close"].rolling(window=BB_PERIOD).std()
     out["bb_upper"] = out["bb_mid"] + (BB_STD * out["bb_std"])
     out["bb_lower"] = out["bb_mid"] - (BB_STD * out["bb_std"])
-    out["bb_width"] = (out["bb_upper"] - out["bb_lower"]) / out["bb_mid"].replace(0, np.nan)
+    out["bb_width"] = (out["bb_upper"] - out["bb_lower"]) / out["bb_mid"]
 
     delta = out["close"].diff()
     gain = delta.where(delta > 0, 0.0).ewm(alpha=1 / 14, adjust=False).mean()
@@ -310,9 +298,7 @@ def calculate_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-# ==================================================
-# 5. CLEAN MARKET FILTER & STRICT 5/5 CONFLUENCE
-# ==================================================
+# ==================== 5. CLEAN MARKET FILTER & STRICT 5/5 CONFLUENCE ====================
 def is_spike_candle(candle: pd.Series, max_wick_to_body_ratio: float = SPIKE_WICK_RATIO) -> bool:
     high_v = _to_float(candle["high"])
     low_v = _to_float(candle["low"])
@@ -411,30 +397,27 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
     macd_v = _to_float(c["macd"])
     macd_sig_v = _to_float(c["macd_signal"])
     macd_hist_v = _to_float(c["macd_hist"])
-    prev_macd_hist_v = _to_float(prev["macd_hist"])
 
-    # LONG - सभी 5 नियम एक साथ पूरे होने चाहिए
     long_points = []
     if c_bb_w > prev_bb_w and prev_bb_w <= min_bb_w:
         long_points.append("1. BB Squeeze/Breakout UP")
-    if close_p > max(ema9_v, ema13_v, ema20_v) and ema9_v > ema20_v:
+    if close_p > max(ema9_v, ema13_v, ema20_v) and ema9_v > ema13_v and ema13_v > ema20_v:
         long_points.append("2. 3 EMA Bullish Close")
     if prev_rsi_v >= 50.0 and rsi_v > prev_rsi_v:
-        long_points.append(f"3. RSI ({rsi_v:.1f}) > 50")
-    if macd_v > macd_sig_v or (macd_hist_v > prev_macd_hist_v):
+        long_points.append(f"3. RSI ({rsi_v:.1f} > 50)")
+    if macd_v > macd_sig_v and macd_hist_v > _to_float(prev["macd_hist"]):
         long_points.append("4. MACD Bullish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         long_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
 
-    # SHORT - सभी 5 नियम एक साथ पूरे होने चाहिए
     short_points = []
     if c_bb_w > prev_bb_w and prev_bb_w <= min_bb_w:
         short_points.append("1. BB Squeeze/Breakout DOWN")
-    if close_p < min(ema9_v, ema13_v, ema20_v) and ema9_v < ema20_v:
+    if close_p < min(ema9_v, ema13_v, ema20_v) and ema9_v < ema13_v and ema13_v < ema20_v:
         short_points.append("2. 3 EMA Bearish Close")
     if prev_rsi_v <= 50.0 and rsi_v < prev_rsi_v:
-        short_points.append(f"3. RSI ({rsi_v:.1f}) < 50")
-    if macd_v < macd_sig_v or (macd_hist_v < prev_macd_hist_v):
+        short_points.append(f"3. RSI ({rsi_v:.1f} < 50)")
+    if macd_v < macd_sig_v and macd_hist_v < _to_float(prev["macd_hist"]):
         short_points.append("4. MACD Bearish Shift")
     if vol_ma > 0 and vol_p >= vol_ma * MIN_VOL_RATIO:
         short_points.append(f"5. Volume ({vol_ratio:.2f}x >= {MIN_VOL_RATIO}x)")
@@ -491,18 +474,16 @@ def evaluate_signal(df: pd.DataFrame) -> dict | None:
     return None
 
 
-# ==================================================
-# 6. STATE, PAPER TRADING & TELEGRAM
-# ==================================================
+# ==================== 6. STATE, PAPER TRADING & TELEGRAM ====================
 def load_state() -> dict:
-    if os.path.exists(STATE_FILE):
-        try:
-            with open(STATE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
-    return {}
+    if not os.path.exists(STATE_FILE):
+        return {}
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 def save_state(state: dict) -> None:
@@ -513,14 +494,14 @@ def save_state(state: dict) -> None:
 
 
 def load_paper_trades() -> list[dict]:
-    if os.path.exists(PAPER_STATE_FILE):
-        try:
-            with open(PAPER_STATE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return data if isinstance(data, list) else []
-        except Exception:
-            return []
-    return []
+    if not os.path.exists(PAPER_STATE_FILE):
+        return []
+    try:
+        with open(PAPER_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
 
 
 def save_paper_trades(trades: list[dict]) -> None:
@@ -563,7 +544,7 @@ def format_price(val: float) -> str:
 def format_card_header() -> str:
     return (
         "╔══════════════════════╗\n"
-        "  💰 हंसराज मेघवाल 💰\n"
+        "💰 <b>हंसराज मेघवाल</b> 💰\n"
         "╚══════════════════════╝\n"
     )
 
@@ -577,6 +558,8 @@ def send_telegram_message(text: str) -> None:
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
         "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
     }
     try:
         resp = requests.post(url, json=payload, timeout=15)
@@ -612,33 +595,33 @@ def send_telegram_chart(
         o, h, l, c = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
         color = "#26a69a" if c >= o else "#ef5350"
         ax.plot([idx, idx], [l, h], color=color, linewidth=1.2)
-        body_h = abs(c - o) if abs(c - o) > 0 else max(c * 0.0005, 1e-6)
+        body_h = abs(c - o) if abs(c - o) > 0 else max(c * 0.0005, 1e-8)
         ax.bar(idx, body_h, bottom=min(o, c), color=color, width=0.6)
 
     if "ema_9" in plot_df.columns:
-        ax.plot(x, plot_df["ema_9"], color="#58a6ff", label="9 EMA", linewidth=1.3)
+        ax.plot(x, plot_df["ema_9"], color="#58a6ff", label="9 EMA", linewidth=1.2)
     if "ema_20" in plot_df.columns:
-        ax.plot(x, plot_df["ema_20"], color="#f59e0b", label="20 EMA", linewidth=1.3)
+        ax.plot(x, plot_df["ema_20"], color="#f59e0b", label="20 EMA", linewidth=1.2)
     if "bb_upper" in plot_df.columns and "bb_lower" in plot_df.columns:
-        ax.plot(x, plot_df["bb_upper"], color="#64748b", linestyle="--", linewidth=0.9)
-        ax.plot(x, plot_df["bb_lower"], color="#64748b", linestyle="--", linewidth=0.9)
+        ax.plot(x, plot_df["bb_upper"], color="#64748b", linestyle="--", linewidth=1.0)
+        ax.plot(x, plot_df["bb_lower"], color="#64748b", linestyle="--", linewidth=1.0)
 
     ax.axhline(entry, color="#38bdf8", linestyle="-.", linewidth=1.3, label=f"Entry: {format_price(entry)}")
     ax.axhline(sl, color="#ef5350", linestyle=":", linewidth=1.3, label=f"SL: {format_price(sl)}")
     ax.axhline(t1, color="#22c55e", linestyle=":", linewidth=1.3, label=f"T1: {format_price(t1)}")
     ax.axhline(t2, color="#a855f7", linestyle=":", linewidth=1.4, label=f"T2: {format_price(t2)}")
 
-    ax.set_title(f"{symbol} ({TIMEFRAME}) | {title_text}", color="white", fontsize=11)
+    ax.set_title(f"{symbol} ({TIMEFRAME}) | {title_text}", color="white")
     ax.legend(loc="upper left", fontsize=8, framealpha=0.85)
-    ax.grid(True, color="#21262d", alpha=0.6)
+    ax.grid(True, color="#21262d", alpha=0.5)
 
     if stamp_status and stamp_status.upper() in ("PASS", "FAIL"):
         is_pass = stamp_status.upper() == "PASS"
-        stamp_text = "PASSED (1:3 TARGET HIT)" if is_pass else "FAILED (STOP LOSS HIT)"
+        stamp_text = "PASSED (TARGET HIT)" if is_pass else "FAILED (SL HIT)"
         stamp_color = "#4ade80" if is_pass else "#f87171"
         stamp_bg = "#052e16" if is_pass else "#450a0a"
         ax.text(
-            0.64,
+            0.84,
             0.82,
             stamp_text,
             transform=ax.transAxes,
@@ -662,7 +645,7 @@ def send_telegram_chart(
         with open(chart_path, "rb") as photo:
             resp = requests.post(
                 url,
-                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1000]},
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption, "parse_mode": "HTML"},
                 files={"photo": photo},
                 timeout=25,
             )
@@ -684,10 +667,10 @@ def format_alert(symbol: str, sig: dict, source_label: str, algo_status: str = "
         f"5/5 ✅ | {symbol} ({sig['side']} | {LEVERAGE}x)\n"
         f"{algo_line}"
         f"──────────────────────\n"
-        f"📍 Entry     : {format_price(sig['entry'])}\n"
-        f"🎯 T1 (1:1)  : {format_price(sig['t1'])}\n"
-        f"🚀 T2 (1:3)  : {format_price(sig['t2'])}\n"
-        f"🛑 SL        : {format_price(sig['sl'])}\n"
+        f"📍 Entry    : {format_price(sig['entry'])}\n"
+        f"🎯 T1 (1:1) : {format_price(sig['t1'])}\n"
+        f"🚀 T2 (1:3) : {format_price(sig['t2'])}\n"
+        f"🛑 SL       : {format_price(sig['sl'])}\n"
         f"──────────────────────"
     )
 
@@ -719,10 +702,10 @@ def open_paper_trade(symbol: str, sig: dict, source_label: str, df: pd.DataFrame
         f"{format_card_header()}"
         f"5/5 ✅ | {symbol} ({trade['side']} | {LEVERAGE}x)\n"
         f"──────────────────────\n"
-        f"📍 Entry     : {format_price(trade['entry'])}\n"
-        f"🎯 T1 (1:1)  : {format_price(trade['t1'])}\n"
-        f"🚀 T2 (1:3)  : {format_price(trade['t2'])}\n"
-        f"🛑 SL        : {format_price(trade['sl'])}\n"
+        f"📍 Entry    : {format_price(trade['entry'])}\n"
+        f"🎯 T1 (1:1) : {format_price(trade['t1'])}\n"
+        f"🚀 T2 (1:3) : {format_price(trade['t2'])}\n"
+        f"🛑 SL       : {format_price(trade['sl'])}\n"
         f"──────────────────────"
     )
     print(f"[Paper Open] {trade_id}")
@@ -775,13 +758,23 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
                     f"──────────────────────\n"
-                    f"📍 Entry     : {format_price(entry)}\n"
-                    f"🎯 T1 (1:1)  : {format_price(t1)}\n"
-                    f"🚀 T2 (1:3)  : {format_price(t2)}\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
                     f"Status      : ✅ PASSED (T2 HIT)\n"
                     f"──────────────────────"
                 )
-                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 2 HIT ({t['trade_id']})", caption, "PASS")
+                send_telegram_chart(
+                    symbol,
+                    df,
+                    entry,
+                    sl,
+                    t1,
+                    t2,
+                    f"TARGET 2 HIT ({t['trade_id']})",
+                    caption,
+                    stamp_status="PASS",
+                )
                 continue
 
             if not t.get("t1_hit") and high_p >= t1:
@@ -791,12 +784,22 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
                     f"──────────────────────\n"
-                    f"📍 Entry     : {format_price(entry)}\n"
-                    f"🎯 T1 (1:1)  : {format_price(t1)} (HIT)\n"
-                    f"🚀 T2 (1:3)  : {format_price(t2)}\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)} (HIT)\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
                     f"──────────────────────"
                 )
-                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 1 HIT ({t['trade_id']})", caption, None)
+                send_telegram_chart(
+                    symbol,
+                    df,
+                    entry,
+                    sl,
+                    t1,
+                    t2,
+                    f"TARGET 1 HIT ({t['trade_id']})",
+                    caption,
+                    stamp_status=None,
+                )
 
             if low_p <= sl:
                 t["status"] = "CLOSED"
@@ -811,13 +814,23 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
                     f"──────────────────────\n"
-                    f"📍 Entry     : {format_price(entry)}\n"
-                    f"🎯 T1 (1:1)  : {format_price(t1)}\n"
-                    f"🚀 T2 (1:3)  : {format_price(t2)}\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
                     f"Status      : ❌ FAILED (SL HIT)\n"
                     f"──────────────────────"
                 )
-                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"STOP LOSS HIT ({t['trade_id']})", caption, "FAIL")
+                send_telegram_chart(
+                    symbol,
+                    df,
+                    entry,
+                    sl,
+                    t1,
+                    t2,
+                    f"STOP LOSS HIT ({t['trade_id']})",
+                    caption,
+                    stamp_status="FAIL",
+                )
 
         elif side == "SHORT":
             if low_p <= t2:
@@ -833,13 +846,23 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
                     f"──────────────────────\n"
-                    f"📍 Entry     : {format_price(entry)}\n"
-                    f"🎯 T1 (1:1)  : {format_price(t1)}\n"
-                    f"🚀 T2 (1:3)  : {format_price(t2)}\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
                     f"Status      : ✅ PASSED (T2 HIT)\n"
                     f"──────────────────────"
                 )
-                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 2 HIT ({t['trade_id']})", caption, "PASS")
+                send_telegram_chart(
+                    symbol,
+                    df,
+                    entry,
+                    sl,
+                    t1,
+                    t2,
+                    f"TARGET 2 HIT ({t['trade_id']})",
+                    caption,
+                    stamp_status="PASS",
+                )
                 continue
 
             if not t.get("t1_hit") and low_p <= t1:
@@ -849,12 +872,22 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
                     f"──────────────────────\n"
-                    f"📍 Entry     : {format_price(entry)}\n"
-                    f"🎯 T1 (1:1)  : {format_price(t1)} (HIT)\n"
-                    f"🚀 T2 (1:3)  : {format_price(t2)}\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)} (HIT)\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
                     f"──────────────────────"
                 )
-                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"TARGET 1 HIT ({t['trade_id']})", caption, None)
+                send_telegram_chart(
+                    symbol,
+                    df,
+                    entry,
+                    sl,
+                    t1,
+                    t2,
+                    f"TARGET 1 HIT ({t['trade_id']})",
+                    caption,
+                    stamp_status=None,
+                )
 
             if high_p >= sl:
                 t["status"] = "CLOSED"
@@ -869,21 +902,29 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
                     f"──────────────────────\n"
-                    f"📍 Entry     : {format_price(entry)}\n"
-                    f"🎯 T1 (1:1)  : {format_price(t1)}\n"
-                    f"🚀 T2 (1:3)  : {format_price(t2)}\n"
+                    f"📍 Entry    : {format_price(entry)}\n"
+                    f"🎯 T1 (1:1) : {format_price(t1)}\n"
+                    f"🚀 T2 (1:3) : {format_price(t2)}\n"
                     f"Status      : ❌ FAILED (SL HIT)\n"
                     f"──────────────────────"
                 )
-                send_telegram_chart(symbol, df, entry, sl, t1, t2, f"STOP LOSS HIT ({t['trade_id']})", caption, "FAIL")
+                send_telegram_chart(
+                    symbol,
+                    df,
+                    entry,
+                    sl,
+                    t1,
+                    t2,
+                    f"STOP LOSS HIT ({t['trade_id']})",
+                    caption,
+                    stamp_status="FAIL",
+                )
 
     if changed:
         save_paper_trades(trades)
 
 
-# ==================================================
-# 7. MAIN BOT RUNNER
-# ==================================================
+# ==================== 7. MAIN BOT RUNNER ====================
 def run_bot_once() -> None:
     state = load_state()
     fetched_count = 0
@@ -894,7 +935,7 @@ def run_bot_once() -> None:
         try:
             ohlcv, source_label = fetch_coindcx_ohlcv(symbol)
             if not ohlcv:
-                print(f"[Not Available] {symbol} के लिए CoinDCX OHLCV डेटा उपलब्ध नहीं है")
+                print(f"[Not Available] {symbol} के लिए CoinDCX OHLCV नहीं मिला")
                 continue
 
             fetched_count += 1
@@ -925,8 +966,7 @@ def run_bot_once() -> None:
                 else:
                     print(f"[Skip Duplicate] {signal_key}")
             else:
-                print(f"[No 5/5 Signal] {symbol} ({TIMEFRAME}) via {source_label}")
-
+                print(f"[No 5/5 Signal] {symbol} ({TIMEFRAME}) via {source_label or 'CoinDCX'}")
         except Exception as exc:
             print(f"[Error] {symbol}: {exc}")
 
@@ -934,7 +974,7 @@ def run_bot_once() -> None:
     save_state(state)
 
     if fetched_count == 0:
-        raise RuntimeError("किसी भी कॉइन के लिए CoinDCX OHLCV डेटा प्राप्त नहीं हो सका")
+        raise RuntimeError("किसी भी कॉइन के लिए CoinDCX OHLCV डेटा प्राप्त नहीं हो सका।")
 
 
 if __name__ == "__main__":
