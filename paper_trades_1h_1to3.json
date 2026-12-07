@@ -144,10 +144,4 @@
     "t1_hit": false,
     "status": "OPEN",
     "opened_at": "2026-12-03T03:37:39.450891+00:00"
-  }
-]
-```[span_31](start_span)[span_31](end_span)[span_32](start_span)[span_32](end_span)[span_33](start_span)[span_33](end_span)[span_34](start_span)[span_34](end_span)[span_35](start_span)[span_35](end_span)[span_36](start_span)[span_36](end_span)
-
-### इसे लगाने का सीधा तरीका:
-1. GitHub पर `paper_trades_1h_1to3.json` खोलें, पूरा पुराना टेक्स्ट डिलीट करें, ऊपर दिया गया पूरा JSON पेस्ट करें, और **Commit changes** दबाएँ[span_37](start_span)[span_37](end_span)[span_38](start_span)[span_38](end_span)[span_39](start_span)[span_39](end_span)[span_40](start_span)[span_40](end_span)।
-2. यदि आपका `run_bot.yml` (वर्कफ़्लो) हर रन के बाद फ़ाइलों को GitHub पर कमिट/पुश नहीं कर रहा है, तो आप `.github/workflows/run_bot.yml` दिखा दें ताकि मैं वर्कफ़्लो का कमिट/पुश हिस्सा भी पूरा कर दूँ[span_41](start_span)[span_41](end_span)।
+  
