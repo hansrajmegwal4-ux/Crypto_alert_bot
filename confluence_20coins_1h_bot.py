@@ -721,10 +721,51 @@ def open_paper_trade(symbol: str, sig: dict, source_label: str, df: pd.DataFrame
         caption=caption,
         stamp_status=None,
     )
+def _send_completion_alert(
+    symbol: str,
+    df: pd.DataFrame,
+    entry: float,
+    sl: float,
+    t1: float,
+    t2: float,
+    title_text: str,
+    caption: str,
+    stamp_status: str | None = None,
+) -> bool:
+    """चार्ट और कैप्शन दोनों भेजता है और कम से कम एक सफल डिलीवरी होने पर True लौटाता है।"""
+    sent_any = False
+    try:
+        send_telegram_chart(
+            symbol=symbol,
+            df=df,
+            entry=entry,
+            sl=sl,
+            t1=t1,
+            t2=t2,
+            title_text=title_text,
+            caption=caption,
+            stamp_status=stamp_status,
+        )
+        sent_any = True
+    except Exception as exc:
+        print(f"[Completion Chart Error] {symbol}: {exc}")
+
+    try:
+        send_telegram_message(f"<b>{title_text}</b>\n\n{caption}")
+        sent_any = True
+    except Exception as exc:
+        print(f"[Completion Msg Error] {symbol}: {exc}")
+
+    return sent_any
 
 
 def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, pd.DataFrame]) -> None:
     trades = load_paper_trades()
+    open_trades = [x for x in trades if x.get("status") == "OPEN"]
+    print(f"[PaperCheck] Open trades count: {len(open_trades)}")
+    if not open_trades:
+        return
+
     changed = False
 
     for t in trades:
@@ -750,6 +791,7 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
                 df = fetched_df
 
         if not candle or df is None:
+            print(f"[PaperCheck] {symbol}: डेटा उपलब्ध नहीं है, स्किप किया गया।")
             continue
 
         high_p = float(candle["high"])
@@ -759,240 +801,208 @@ def process_paper_trades(latest_candles: dict[str, dict], latest_dfs: dict[str, 
         sl = float(t["sl"])
         t1 = float(t["t1"])
         t2 = float(t["t2"])
+        trade_id = t.get("trade_id", symbol)
+
+        print(f"[PaperCheck] {trade_id} ({side}) | H={high_p}, L={low_p} | Entry={entry}, T1={t1}, T2={t2}, SL={sl}")
 
         if side == "LONG":
+            # Target 2 Hit (Trade Complete - PASS)
             if high_p >= t2:
-                t["status"] = "CLOSED"
-                t["exit_price"] = t2
-                t["result"] = f"TARGET 2 HIT (1:{int(RR_T2)}) - PASSED"
-                t["rr_achieved"] = f"+1:{int(RR_T2)}"
-                t["closed_at"] = datetime.now(timezone.utc).isoformat()
-                changed = True
-                append_paper_trade_csv(t)
-                save_paper_trades(trades)
                 caption = (
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
-                    f"──────────────────────\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"📍 Entry    : {format_price(entry)}\n"
                     f"🎯 T1 (1:1) : {format_price(t1)}\n"
                     f"🚀 T2 (1:3) : {format_price(t2)}\n"
-                    f"Status      : ✅ PASSED (T2 HIT)\n"
-                    f"──────────────────────"
+                    f"🏁 Status   : ✅ PASSED (T2 HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━"
                 )
-                send_telegram_chart(
-                    symbol,
-                    df,
-                    entry,
-                    sl,
-                    t1,
-                    t2,
-                    f"TARGET 2 HIT ({t['trade_id']})",
-                    caption,
+                ok = _send_completion_alert(
+                    symbol=symbol,
+                    df=df,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=t2,
+                    title_text=f"TARGET 2 HIT ({trade_id})",
+                    caption=caption,
                     stamp_status="PASS",
                 )
+                if ok:
+                    t["status"] = "CLOSED"
+                    t["t1_hit"] = True
+                    t["exit_price"] = t2
+                    t["result"] = f"TARGET 2 HIT (1:{int(RR_T2)}) - PASSED"
+                    t["rr_achieved"] = f"+1:{int(RR_T2)}"
+                    t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                    changed = True
+                    append_paper_trade_csv(t)
+                    save_paper_trades(trades)
+                    print(f"[PaperClosed] {trade_id} -> T2 HIT (PASSED)")
                 continue
 
+            # Target 1 Hit (1:1 Milestone - Trade stays OPEN for T2)
             if not t.get("t1_hit") and high_p >= t1:
-                t["t1_hit"] = True
-                changed = True
                 caption = (
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
-                    f"──────────────────────\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"📍 Entry    : {format_price(entry)}\n"
                     f"🎯 T1 (1:1) : {format_price(t1)} (HIT)\n"
                     f"🚀 T2 (1:3) : {format_price(t2)}\n"
-                    f"──────────────────────"
+                    f"━━━━━━━━━━━━━━━━━━━━"
                 )
-                send_telegram_chart(
-                    symbol,
-                    df,
-                    entry,
-                    sl,
-                    t1,
-                    t2,
-                    f"TARGET 1 HIT ({t['trade_id']})",
-                    caption,
+                ok = _send_completion_alert(
+                    symbol=symbol,
+                    df=df,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=t2,
+                    title_text=f"TARGET 1 HIT ({trade_id})",
+                    caption=caption,
                     stamp_status=None,
                 )
+                if ok:
+                    t["t1_hit"] = True
+                    changed = True
+                    save_paper_trades(trades)
+                    print(f"[PaperT1] {trade_id} -> T1 HIT")
 
+            # Stop Loss Hit (Trade Complete - FAIL)
             if low_p <= sl:
-                t["status"] = "CLOSED"
-                t["exit_price"] = sl
-                t["result"] = "STOP LOSS HIT - FAILED"
-                t["rr_achieved"] = "-1:1"
-                t["closed_at"] = datetime.now(timezone.utc).isoformat()
-                changed = True
-                append_paper_trade_csv(t)
-                save_paper_trades(trades)
                 caption = (
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (LONG | {LEVERAGE}x)\n"
-                    f"──────────────────────\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"📍 Entry    : {format_price(entry)}\n"
                     f"🎯 T1 (1:1) : {format_price(t1)}\n"
                     f"🚀 T2 (1:3) : {format_price(t2)}\n"
-                    f"Status      : ❌ FAILED (SL HIT)\n"
-                    f"──────────────────────"
+                    f"🏁 Status   : ❌ FAILED (SL HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━"
                 )
-                send_telegram_chart(
-                    symbol,
-                    df,
-                    entry,
-                    sl,
-                    t1,
-                    t2,
-                    f"STOP LOSS HIT ({t['trade_id']})",
-                    caption,
+                ok = _send_completion_alert(
+                    symbol=symbol,
+                    df=df,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=t2,
+                    title_text=f"STOP LOSS HIT ({trade_id})",
+                    caption=caption,
                     stamp_status="FAIL",
                 )
+                if ok:
+                    t["status"] = "CLOSED"
+                    t["exit_price"] = sl
+                    t["result"] = "STOP LOSS HIT - FAILED"
+                    t["rr_achieved"] = "-1:1"
+                    t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                    changed = True
+                    append_paper_trade_csv(t)
+                    save_paper_trades(trades)
+                    print(f"[PaperClosed] {trade_id} -> SL HIT (FAILED)")
 
         elif side == "SHORT":
+            # Target 2 Hit (Trade Complete - PASS)
             if low_p <= t2:
-                t["status"] = "CLOSED"
-                t["exit_price"] = t2
-                t["result"] = f"TARGET 2 HIT (1:{int(RR_T2)}) - PASSED"
-                t["rr_achieved"] = f"+1:{int(RR_T2)}"
-                t["closed_at"] = datetime.now(timezone.utc).isoformat()
-                changed = True
-                append_paper_trade_csv(t)
-                save_paper_trades(trades)
                 caption = (
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
-                    f"──────────────────────\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"📍 Entry    : {format_price(entry)}\n"
                     f"🎯 T1 (1:1) : {format_price(t1)}\n"
                     f"🚀 T2 (1:3) : {format_price(t2)}\n"
-                    f"Status      : ✅ PASSED (T2 HIT)\n"
-                    f"──────────────────────"
+                    f"🏁 Status   : ✅ PASSED (T2 HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━"
                 )
-                send_telegram_chart(
-                    symbol,
-                    df,
-                    entry,
-                    sl,
-                    t1,
-                    t2,
-                    f"TARGET 2 HIT ({t['trade_id']})",
-                    caption,
+                ok = _send_completion_alert(
+                    symbol=symbol,
+                    df=df,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=t2,
+                    title_text=f"TARGET 2 HIT ({trade_id})",
+                    caption=caption,
                     stamp_status="PASS",
                 )
+                if ok:
+                    t["status"] = "CLOSED"
+                    t["t1_hit"] = True
+                    t["exit_price"] = t2
+                    t["result"] = f"TARGET 2 HIT (1:{int(RR_T2)}) - PASSED"
+                    t["rr_achieved"] = f"+1:{int(RR_T2)}"
+                    t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                    changed = True
+                    append_paper_trade_csv(t)
+                    save_paper_trades(trades)
+                    print(f"[PaperClosed] {trade_id} -> T2 HIT (PASSED)")
                 continue
 
+            # Target 1 Hit (1:1 Milestone - Trade stays OPEN for T2)
             if not t.get("t1_hit") and low_p <= t1:
-                t["t1_hit"] = True
-                changed = True
                 caption = (
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
-                    f"──────────────────────\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"📍 Entry    : {format_price(entry)}\n"
                     f"🎯 T1 (1:1) : {format_price(t1)} (HIT)\n"
                     f"🚀 T2 (1:3) : {format_price(t2)}\n"
-                    f"──────────────────────"
+                    f"━━━━━━━━━━━━━━━━━━━━"
                 )
-                send_telegram_chart(
-                    symbol,
-                    df,
-                    entry,
-                    sl,
-                    t1,
-                    t2,
-                    f"TARGET 1 HIT ({t['trade_id']})",
-                    caption,
+                ok = _send_completion_alert(
+                    symbol=symbol,
+                    df=df,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=t2,
+                    title_text=f"TARGET 1 HIT ({trade_id})",
+                    caption=caption,
                     stamp_status=None,
                 )
+                if ok:
+                    t["t1_hit"] = True
+                    changed = True
+                    save_paper_trades(trades)
+                    print(f"[PaperT1] {trade_id} -> T1 HIT")
 
+            # Stop Loss Hit (Trade Complete - FAIL)
             if high_p >= sl:
-                t["status"] = "CLOSED"
-                t["exit_price"] = sl
-                t["result"] = "STOP LOSS HIT - FAILED"
-                t["rr_achieved"] = "-1:1"
-                t["closed_at"] = datetime.now(timezone.utc).isoformat()
-                changed = True
-                append_paper_trade_csv(t)
-                save_paper_trades(trades)
                 caption = (
                     f"{format_card_header()}"
                     f"5/5 ✅ | {symbol} (SHORT | {LEVERAGE}x)\n"
-                    f"──────────────────────\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"📍 Entry    : {format_price(entry)}\n"
                     f"🎯 T1 (1:1) : {format_price(t1)}\n"
                     f"🚀 T2 (1:3) : {format_price(t2)}\n"
-                    f"Status      : ❌ FAILED (SL HIT)\n"
-                    f"──────────────────────"
+                    f"🏁 Status   : ❌ FAILED (SL HIT)\n"
+                    f"━━━━━━━━━━━━━━━━━━━━"
                 )
-                send_telegram_chart(
-                    symbol,
-                    df,
-                    entry,
-                    sl,
-                    t1,
-                    t2,
-                    f"STOP LOSS HIT ({t['trade_id']})",
-                    caption,
+                ok = _send_completion_alert(
+                    symbol=symbol,
+                    df=df,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=t2,
+                    title_text=f"STOP LOSS HIT ({trade_id})",
+                    caption=caption,
                     stamp_status="FAIL",
                 )
+                if ok:
+                    t["status"] = "CLOSED"
+                    t["exit_price"] = sl
+                    t["result"] = "STOP LOSS HIT - FAILED"
+                    t["rr_achieved"] = "-1:1"
+                    t["closed_at"] = datetime.now(timezone.utc).isoformat()
+                    changed = True
+                    append_paper_trade_csv(t)
+                    save_paper_trades(trades)
+                    print(f"[PaperClosed] {trade_id} -> SL HIT (FAILED)")
 
     if changed:
         save_paper_trades(trades)
-
-
-# ==================== 7. MAIN BOT RUNNER ====================
-def run_bot_once() -> None:
-    state = load_state()
-    fetched_count = 0
-    latest_candles: dict[str, dict] = {}
-    latest_dfs: dict[str, pd.DataFrame] = {}
-
-    for symbol in SYMBOLS:
-        try:
-            ohlcv, source_label = fetch_coindcx_ohlcv(symbol)
-            if not ohlcv:
-                print(f"[Not Available] {symbol} के लिए CoinDCX OHLCV नहीं मिला")
-                continue
-
-            fetched_count += 1
-            df = pd.DataFrame(ohlcv, columns=["ts", "open", "high", "low", "close", "volume"])
-            df["timestamp"] = pd.to_datetime(df["ts"], unit="ms", utc=True)
-            df = calculate_indicators(df)
-
-            latest_closed = df.iloc[-1]
-            latest_candles[symbol] = {
-                "high": _to_float(latest_closed["high"]),
-                "low": _to_float(latest_closed["low"]),
-                "close": _to_float(latest_closed["close"]),
-            }
-            latest_dfs[symbol] = df
-
-            sig = evaluate_signal(df)
-            if sig:
-                signal_key = f"{symbol}_{sig['side']}_{sig['candle_time']}"
-                if not state.get(signal_key):
-                    algo_res = place_coindcx_order(symbol, sig)
-                    algo_status = algo_res.get("status", "")
-                    msg = format_alert(symbol, sig, source_label or "CoinDCX", algo_status)
-                    send_telegram_message(msg)
-                    open_paper_trade(symbol, sig, source_label or "CoinDCX", df)
-                    state[signal_key] = True
-                    save_state(state)
-                    print(f"[5/5 Alert Sent] {signal_key} via {source_label}")
-                else:
-                    print(f"[Skip Duplicate] {signal_key}")
-            else:
-                print(f"[No 5/5 Signal] {symbol} ({TIMEFRAME}) via {source_label or 'CoinDCX'}")
-        except Exception as exc:
-            print(f"[Error] {symbol}: {exc}")
-
-    process_paper_trades(latest_candles, latest_dfs)
-    save_state(state)
-
-    if fetched_count == 0:
-        raise RuntimeError("किसी भी कॉइन के लिए CoinDCX OHLCV डेटा प्राप्त नहीं हो सका।")
-
-
-if __name__ == "__main__":
-    print(f"5/5 Strict Confluence Bot ({len(SYMBOLS)} Coins | {LEVERAGE}x | 1:{int(RR_T2)} R:R | CoinDCX)")
-    run_bot_once()
+    
