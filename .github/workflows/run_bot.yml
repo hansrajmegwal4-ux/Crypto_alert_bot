@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
@@ -37,10 +37,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in alerts_1h_5e5_state.json paper_trades_1h_1t3.json paper_trades_1h_1t3.csv; do
+          for f in alerts_1h_bot3_state.json paper_trades_1h_1to3.json paper_trades_1h_1to3.csv; do
             if [ -e "$f" ]; then
               git add -f "$f" || true
             fi
           done
-          git diff --staged --quiet || git commit -m "Update 1H 5/5 confluence state & paper trade logs [skip ci]"
+          git diff --staged --quiet || git commit -m "Update 1h 5/5 confluence state & paper trade logs [skip ci]"
+          git pull --rebase origin main || true
           git push || true
