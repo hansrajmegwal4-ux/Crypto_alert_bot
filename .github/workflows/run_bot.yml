@@ -33,15 +33,22 @@ jobs:
         run: |
           python confluence_20coins_1h_bot.py
 
+      - name: Run 1H Gold Oil Silver Paper Bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python paper_1h_gold_oil_silver_bot.py
+
       - name: Save state and paper trade logs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in alerts_1h_bot3_state.json paper_trades_1h_1to3.json paper_trades_1h_1to3.csv; do
+          for f in alerts_1h_bot3_state.json paper_trades_1h_1to3.json paper_trades_1h_1to3.csv paper_trades_1h_coindcx_gold_oil_silver.json; do
             if [ -e "$f" ]; then
               git add -f "$f" || true
             fi
           done
-          git diff --staged --quiet || git commit -m "Update 1h 5/5 confluence state & paper trade logs [skip ci]"
+          git diff --staged --quiet || git commit -m "Update 1h confluence & gold/oil/silver paper state [skip ci]"
           git pull --rebase origin main || true
           git push || true
