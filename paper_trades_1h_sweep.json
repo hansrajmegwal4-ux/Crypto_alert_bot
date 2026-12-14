@@ -44,11 +44,11 @@
     "target_2": 466.19551999999993,
     "confluence_score": 5,
     "opened_at": "2026-12-14 03:02 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-14 05:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "AVAX/USDT_1h_2026-12-14 03:02 UTC",
