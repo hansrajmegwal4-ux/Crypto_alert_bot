@@ -134,5 +134,39 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "BTC/USDT_1h_2026-12-14 12:01 UTC",
+    "symbol": "BTC/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 46892.9,
+    "stop_loss": 46597.84754,
+    "target_1": 47393.735,
+    "target_2": 48032.47,
+    "confluence_score": 4,
+    "opened_at": "2026-12-14 12:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "LTC/USDT_1h_2026-12-14 12:01 UTC",
+    "symbol": "LTC/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 39.24,
+    "stop_loss": 38.912020000000005,
+    "target_1": 39.815,
+    "target_2": 40.62,
+    "confluence_score": 4,
+    "opened_at": "2026-12-14 12:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
