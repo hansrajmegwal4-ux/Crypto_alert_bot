@@ -117,5 +117,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "TRX/USDT_1h_2026-12-14 10:01 UTC",
+    "symbol": "TRX/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.2776,
+    "stop_loss": 0.2788566,
+    "target_1": 0.2757151,
+    "target_2": 0.2738302,
+    "confluence_score": 4,
+    "opened_at": "2026-12-14 10:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
