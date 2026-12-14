@@ -40,15 +40,22 @@ jobs:
         run: |
           python paper_1h_gold_oil_silver_bot.py
 
+      - name: Run 20-Coin 1H Sweep Reclaim Bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python sweep_reclaim_20coins_1h_bot.py
+
       - name: Save state and paper trade logs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in alerts_1h_bot3_state.json paper_trades_1h_1to3.json paper_trades_1h_1to3.csv paper_trades_1h_coindcx_gold_oil_silver.json; do
+          for f in alerts_1h_bot3_state.json paper_trades_1h_1to3.json paper_trades_1h_1to3.csv paper_trades_1h_coindcx_gold_oil_silver.json paper_trades_1h_sweep.json; do
             if [ -e "$f" ]; then
               git add -f "$f" || true
             fi
           done
-          git diff --staged --quiet || git commit -m "Update 1h confluence & gold/oil/silver paper state [skip ci]"
+          git diff --staged --quiet || git commit -m "Update 1H confluence, sweep & paper trade state [skip ci]"
           git pull --rebase origin main || true
           git push || true
