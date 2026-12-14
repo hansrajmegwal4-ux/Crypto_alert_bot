@@ -61,11 +61,11 @@
     "target_2": 5.960139999999997,
     "confluence_score": 4,
     "opened_at": "2026-12-14 03:02 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-14 13:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "SUI/USDT_1h_2026-12-14 03:02 UTC",
