@@ -135,7 +135,6 @@ def fetch_coindcx_1h_ohlcv(
     if not isinstance(rows, list) or len(rows) < 30:
         return pd.DataFrame()
 
-    # CoinDCX आमतौर पर नई कैंडल पहले या बाद में दे सकता है; timestamp से क्रमबद्ध करें
     df = pd.DataFrame(rows)
     required_cols = {"open", "high", "low", "close", "volume"}
     if not required_cols.issubset(df.columns):
@@ -149,7 +148,8 @@ def fetch_coindcx_1h_ohlcv(
     closed_df = df.iloc[:-1].copy()
     for col in ("open", "high", "low", "close", "volume"):
         closed_df[col] = pd.to_numeric(closed_df[col], errors="coerce")
-    closed_df.dropna(subset=["open", "high", "low", "close", "volume"], inplace=True)
+
+    closed_df = closed_df.dropna(subset=["open", "high", "low", "close", "volume"])
     return closed_df.tail(limit).reset_index(drop=True)
 
 
