@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import ccxt
 import matplotlib
 
 matplotlib.use("Agg")
@@ -105,6 +106,38 @@ def send_telegram_photo(photo_path: Path, caption: str) -> bool:
         return send_telegram_message(caption)
 
 
+def create_exchange_client() -> ccxt.Exchange:
+    """
+    लाइव 1H OHLCV कैंडल्स के लिए एक्सचेंज क्लाइंट बनाता है।
+    """
+    return ccxt.binance({"enableRateLimit": True})
+
+
+def fetch_live_1h_ohlcv(
+    exchange: ccxt.Exchange,
+    symbol: str,
+    timeframe: str = "1h",
+    limit: int = 120,
+) -> pd.DataFrame:
+    """
+    असली बाज़ार से बंद (closed) 1H कैंडल्स लेकर DataFrame लौटाता है।
+    """
+    raw = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+    if not raw or len(raw) < 30:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(
+        raw,
+        columns=["timestamp", "open", "high", "low", "close", "volume"],
+    )
+    # आखिरी चालू कैंडल को हटाकर केवल पूरी तरह बंद 1H कैंडल्स लें
+    closed_df = df.iloc[:-1].copy()
+    for col in ("open", "high", "low", "close", "volume"):
+        closed_df[col] = pd.to_numeric(closed_df[col], errors="coerce")
+    closed_df.dropna(subset=["open", "high", "low", "close", "volume"], inplace=True)
+    return closed_df.reset_index(drop=True)
+
+
 def generate_trade_chart(
     df: pd.DataFrame,
     trade: PaperTrade,
@@ -112,8 +145,8 @@ def generate_trade_chart(
     out_path: Path = CHART_FILE,
 ) -> Path:
     """
-    आखिरी 50 1H कैंडल्स पर Entry, Target 1, Target 2 और Stop Loss की क्षैतिज लाइन्स
-    तथा मौजूदा स्टेज (ENTRY / T1 COMPLETE / T2 SEALED / SL HIT) का चार्ट बनाता है।
+    आखिरी 50 बंद 1H कैंडल्स पर Entry, Target 1, Target 2 और Stop Loss की लाइन्स
+    तथा मौजूदा स्टेज का चार्ट बनाता है।
     """
     sub = df.tail(50).reset_index(drop=True)
     x = np.arange(len(sub))
@@ -368,12 +401,6 @@ def process_paper_trades(
     trades: List[PaperTrade],
     dfs_by_symbol: Dict[str, pd.DataFrame],
 ) -> List[PaperTrade]:
-    """
-    खुले हुए पेपर ट्रेड्स के लिए:
-    1) Target 1 पूरा होते ही चार्ट सहित नोटिफिकेशन
-    2) Target 2 पूरा होते ही Seal Confirmation चार्ट सहित नोटिफिकेशन
-    3) Stop Loss हिट होते ही SL Confirmation चार्ट सहित नोटिफिकेशन
-    """
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     for trade in trades:
@@ -391,7 +418,6 @@ def process_paper_trades(
         close_val = float(last["close"])
 
         if trade.direction == "LONG":
-            # Stop Loss हिट कन्फर्मेशन (यदि T1 अभी तक पूरा नहीं हुआ है)
             if not trade.t1_notified and not trade.sl_notified and low_val <= trade.stop_loss:
                 trade.status = "SEALED_SL"
                 trade.sl_notified = True
@@ -406,7 +432,6 @@ def process_paper_trades(
                 send_telegram_photo(chart_path, caption)
                 continue
 
-            # Target 1 पूरा होने पर नोटिफिकेशन
             if not trade.t1_notified and high_val >= trade.target_1:
                 trade.t1_notified = True
                 trade.status = "T1_HIT"
@@ -420,7 +445,6 @@ def process_paper_trades(
                 )
                 send_telegram_photo(chart_path, caption)
 
-            # Target 2 पूरा होने पर सील कन्फर्मेशन चार्ट नोटिफिकेशन
             if not trade.t2_notified and high_val >= trade.target_2:
                 trade.t1_notified = True
                 trade.t2_notified = True
@@ -437,7 +461,6 @@ def process_paper_trades(
                 send_telegram_photo(chart_path, caption)
 
         else:  # SHORT
-            # Stop Loss हिट कन्फर्मेशन
             if not trade.t1_notified and not trade.sl_notified and high_val >= trade.stop_loss:
                 trade.status = "SEALED_SL"
                 trade.sl_notified = True
@@ -452,7 +475,6 @@ def process_paper_trades(
                 send_telegram_photo(chart_path, caption)
                 continue
 
-            # Target 1 पूरा होने पर नोटिफिकेशन
             if not trade.t1_notified and low_val <= trade.target_1:
                 trade.t1_notified = True
                 trade.status = "T1_HIT"
@@ -466,7 +488,6 @@ def process_paper_trades(
                 )
                 send_telegram_photo(chart_path, caption)
 
-            # Target 2 पूरा होने पर सील कन्फर्मेशन चार्ट नोटिफिकेशन
             if not trade.t2_notified and low_val <= trade.target_2:
                 trade.t1_notified = True
                 trade.t2_notified = True
@@ -502,10 +523,7 @@ def run_bot_once(
         except Exception as exc:
             print(f"[WARN] {sym} डेटा लाने में त्रुटि: {exc}")
 
-    # 1. खुले ट्रेड्स पर T1 Complete, T2 Complete (Seal) और SL Hit जांचें
     trades = process_paper_trades(trades, dfs_by_symbol)
-
-    # 2. जिन कॉइनों में ट्रेड खुला या T1 स्टेज पर नहीं है, वहाँ नया Entry सिग्नल जांचें
     active_symbols = {t.symbol for t in trades if t.status in ("OPEN", "T1_HIT")}
 
     for sym in symbols:
@@ -537,24 +555,10 @@ def run_bot_once(
     print(f"रन पूरा हुआ। कुल रिकॉर्डेड ट्रेड्स: {len(trades)}")
 
 
-# --- डेमो रन (अपने एक्सचेंज 1H डेटा फ़ंक्शन से बदलें) ---
 if __name__ == "__main__":
-    rng = np.random.default_rng(2026)
-    demo_map: Dict[str, pd.DataFrame] = {}
+    exchange_client = create_exchange_client()
 
-    for idx, coin in enumerate(COINS_20):
-        n = 100
-        base = 100.0 + idx * 12.0
-        closes = base + np.cumsum(rng.normal(0, base * 0.007, size=n))
-        demo_map[coin] = pd.DataFrame({
-            "open": closes - rng.uniform(0.1, 0.4, size=n),
-            "high": closes + rng.uniform(0.2, 0.9, size=n),
-            "low": closes - rng.uniform(0.2, 0.9, size=n),
-            "close": closes,
-            "volume": rng.uniform(600, 2400, size=n),
-        })
+    def live_fetch_1h(symbol: str, tf: str) -> pd.DataFrame:
+        return fetch_live_1h_ohlcv(exchange_client, symbol=symbol, timeframe=tf, limit=120)
 
-    def sample_fetch_1h(symbol: str, tf: str) -> pd.DataFrame:
-        return demo_map[symbol]
-
-    run_bot_once(COINS_20, sample_fetch_1h, timeframe="1h", min_confluence=4)
+    run_bot_once(COINS_20, live_fetch_1h, timeframe="1h", min_confluence=4)
