@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-import ccxt
 import matplotlib
 
 matplotlib.use("Agg")
@@ -106,36 +105,52 @@ def send_telegram_photo(photo_path: Path, caption: str) -> bool:
         return send_telegram_message(caption)
 
 
-def create_exchange_client() -> ccxt.Exchange:
+def symbol_to_coindcx_pair(symbol: str) -> str:
     """
-    लाइव 1H OHLCV कैंडल्स के लिए एक्सचेंज क्लाइंट बनाता है।
+    'BTC/USDT' -> 'B-BTC_USDT'
     """
-    return ccxt.binance({"enableRateLimit": True})
+    clean = symbol.strip().upper().replace("/", "_")
+    return f"B-{clean}"
 
 
-def fetch_live_1h_ohlcv(
-    exchange: ccxt.Exchange,
+def fetch_coindcx_1h_ohlcv(
     symbol: str,
     timeframe: str = "1h",
     limit: int = 120,
 ) -> pd.DataFrame:
     """
-    असली बाज़ार से बंद (closed) 1H कैंडल्स लेकर DataFrame लौटाता है।
+    CoinDCX पब्लिक कैंडल API से बंद (closed) 1H OHLCV कैंडल्स लेकर DataFrame लौटाता है।
     """
-    raw = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
-    if not raw or len(raw) < 30:
+    pair = symbol_to_coindcx_pair(symbol)
+    url = "https://public.coindcx.com/market_data/candles"
+    params = {
+        "pair": pair,
+        "interval": timeframe,
+        "limit": limit,
+    }
+    resp = requests.get(url, params=params, timeout=20)
+    resp.raise_for_status()
+    rows = resp.json()
+
+    if not isinstance(rows, list) or len(rows) < 30:
         return pd.DataFrame()
 
-    df = pd.DataFrame(
-        raw,
-        columns=["timestamp", "open", "high", "low", "close", "volume"],
-    )
-    # आखिरी चालू कैंडल को हटाकर केवल पूरी तरह बंद 1H कैंडल्स लें
+    # CoinDCX आमतौर पर नई कैंडल पहले या बाद में दे सकता है; timestamp से क्रमबद्ध करें
+    df = pd.DataFrame(rows)
+    required_cols = {"open", "high", "low", "close", "volume"}
+    if not required_cols.issubset(df.columns):
+        return pd.DataFrame()
+
+    if "time" in df.columns:
+        df["time_num"] = pd.to_numeric(df["time"], errors="coerce")
+        df = df.sort_values("time_num").reset_index(drop=True)
+
+    # आखिरी चालू कैंडल को हटाकर केवल बंद 1H कैंडल्स रखें
     closed_df = df.iloc[:-1].copy()
     for col in ("open", "high", "low", "close", "volume"):
         closed_df[col] = pd.to_numeric(closed_df[col], errors="coerce")
     closed_df.dropna(subset=["open", "high", "low", "close", "volume"], inplace=True)
-    return closed_df.reset_index(drop=True)
+    return closed_df.tail(limit).reset_index(drop=True)
 
 
 def generate_trade_chart(
@@ -556,9 +571,7 @@ def run_bot_once(
 
 
 if __name__ == "__main__":
-    exchange_client = create_exchange_client()
+    def coindcx_fetch_1h(symbol: str, tf: str) -> pd.DataFrame:
+        return fetch_coindcx_1h_ohlcv(symbol=symbol, timeframe=tf, limit=120)
 
-    def live_fetch_1h(symbol: str, tf: str) -> pd.DataFrame:
-        return fetch_live_1h_ohlcv(exchange_client, symbol=symbol, timeframe=tf, limit=120)
-
-    run_bot_once(COINS_20, live_fetch_1h, timeframe="1h", min_confluence=4)
+    run_bot_once(COINS_20, coindcx_fetch_1h, timeframe="1h", min_confluence=4)
