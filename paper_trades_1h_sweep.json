@@ -27,11 +27,11 @@
     "target_2": 60.86103999999999,
     "confluence_score": 5,
     "opened_at": "2026-12-14 03:02 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-15 03:17 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "BNB/USDT_1h_2026-12-14 03:02 UTC",
@@ -78,11 +78,11 @@
     "target_2": 0.6001338000000002,
     "confluence_score": 4,
     "opened_at": "2026-12-14 03:02 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-15 03:17 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "ARB/USDT_1h_2026-12-14 08:01 UTC",
@@ -95,10 +95,10 @@
     "target_2": 0.09767419999999999,
     "confluence_score": 4,
     "opened_at": "2026-12-14 08:01 UTC",
-    "status": "T1_HIT",
-    "closed_at": null,
+    "status": "SEALED_T2",
+    "closed_at": "2026-12-15 03:17 UTC",
     "t1_notified": true,
-    "t2_notified": false,
+    "t2_notified": true,
     "sl_notified": false
   },
   {
@@ -112,10 +112,10 @@
     "target_2": 1408.6481400000005,
     "confluence_score": 5,
     "opened_at": "2026-12-14 09:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
-    "t1_notified": false,
-    "t2_notified": false,
+    "status": "SEALED_T2",
+    "closed_at": "2026-12-15 03:17 UTC",
+    "t1_notified": true,
+    "t2_notified": true,
     "sl_notified": false
   },
   {
@@ -146,11 +146,11 @@
     "target_2": 48032.47,
     "confluence_score": 4,
     "opened_at": "2026-12-14 12:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-15 03:17 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "LTC/USDT_1h_2026-12-14 12:01 UTC",
@@ -180,9 +180,9 @@
     "target_2": 3.730622000000002,
     "confluence_score": 5,
     "opened_at": "2026-12-14 16:01 UTC",
-    "status": "OPEN",
+    "status": "T1_HIT",
     "closed_at": null,
-    "t1_notified": false,
+    "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
   }
