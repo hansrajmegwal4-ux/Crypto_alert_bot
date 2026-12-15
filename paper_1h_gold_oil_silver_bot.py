@@ -2,21 +2,32 @@ import json
 import math
 import os
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 import urllib.parse
 import urllib.request
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+
 PAPER_STATE_FILE = "paper_trades_1h_coindcx_gold_oil_silver.json"
+CHART_FILE = Path("paper_trade_gold_oil_silver_chart.png")
 DEFAULT_INITIAL_CAPITAL = 10000.0
 ONE_HOUR_SECONDS = 3600
 COINDCX_CANDLES_URL = "https://public.coindcx.com/market_data/candles/"
 
 TELEGRAM_BOT_TOKEN = os.getenv(
-    "TELEGRAM_BOT_TOKEN", "8963851584:AAHDD47K5Q20qAURgsBIoMQhBwMfUhdyrxM"
+    "TELEGRAM_BOT_TOKEN",
+    "8941051504:AAH0047KSQ2OglMrgzB1a40QfbWHTUNDyrM",
 ).strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "6292189019").strip()
 
-# CoinDCX पेयर्स (ज़रूरत पड़ने पर अपने CoinDCX मार्केट के अनुसार coindcx_pair अपडेट करें)
+
+# CoinDCX पैर (समय पड़ने पर अपने CoinDCX मार्केट के अनुसार coindcx_pair अपडेट करें)
 ASSETS_CONFIG: Dict[str, dict] = {
     "XAU/USDT": {
         "label": "Gold",
@@ -25,7 +36,7 @@ ASSETS_CONFIG: Dict[str, dict] = {
         "t1_rr": 1.0,
         "final_rr": 3.0,
         "capital_risk_pct": 0.10,
-        "vol_mult": 1.35,
+        "vol_mult": 1.20,
         "rsi_long_min": 52.0,
         "rsi_long_max": 78.0,
         "rsi_short_min": 22.0,
@@ -61,7 +72,6 @@ ASSETS_CONFIG: Dict[str, dict] = {
 
 
 # ---------------- इंडिकेटर गणना ----------------
-
 def ema(values: List[float], period: int) -> List[Optional[float]]:
     if len(values) < period:
         return [None] * len(values)
@@ -88,7 +98,9 @@ def sma(values: List[float], period: int) -> List[Optional[float]]:
     return result
 
 
-def bollinger_bands(closes: List[float], period: int = 20, mult: float = 2.0):
+def bollinger_bands(
+    closes: List[float], period: int = 20, mult: float = 2.0
+) -> Tuple[List[Optional[float]], List[Optional[float]], List[Optional[float]], List[Optional[float]]]:
     mid = sma(closes, period)
     upper: List[Optional[float]] = [None] * len(closes)
     lower: List[Optional[float]] = [None] * len(closes)
@@ -138,7 +150,9 @@ def rsi_14(closes: List[float], period: int = 14) -> List[Optional[float]]:
     return result
 
 
-def macd_12_26_9(closes: List[float], fast: int = 12, slow: int = 26, signal: int = 9):
+def macd_12_26_9(
+    closes: List[float], fast: int = 12, slow: int = 26, signal: int = 9
+) -> Tuple[List[Optional[float]], List[Optional[float]], List[Optional[float]]]:
     ema_fast = ema(closes, fast)
     ema_slow = ema(closes, slow)
     macd_line: List[Optional[float]] = [
@@ -162,14 +176,15 @@ def macd_12_26_9(closes: List[float], fast: int = 12, slow: int = 26, signal: in
     return macd_line, signal_line, hist
 
 
-# ---------------- CoinDCX 1H कैंडल फ़ेच व बंद कैंडल फ़िल्टर ----------------
-
+# ---------------- CoinDCX से डेटा लेना व बंद कैंडल निकालना ----------------
 def fetch_coindcx_1h_candles(pair: str, limit: int = 120) -> List[dict]:
-    params = urllib.parse.urlencode({
-        "pair": pair,
-        "interval": "1h",
-        "limit": str(limit),
-    })
+    params = urllib.parse.urlencode(
+        {
+            "pair": pair,
+            "interval": "1h",
+            "limit": str(limit),
+        }
+    )
     url = f"{COINDCX_CANDLES_URL}?{params}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -188,15 +203,17 @@ def fetch_coindcx_1h_candles(pair: str, limit: int = 120) -> List[dict]:
         t_float = float(t_val)
         open_sec = (t_float / 1000.0) if t_float > 1e11 else t_float
         ts_iso = datetime.fromtimestamp(open_sec, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        normalized.append({
-            "open": float(item["open"]),
-            "high": float(item["high"]),
-            "low": float(item["low"]),
-            "close": float(item["close"]),
-            "volume": float(item.get("volume", 0.0)),
-            "open_time_sec": open_sec,
-            "ts": ts_iso,
-        })
+        normalized.append(
+            {
+                "open": float(item["open"]),
+                "high": float(item["high"]),
+                "low": float(item["low"]),
+                "close": float(item["close"]),
+                "volume": float(item.get("volume", 0.0)),
+                "open_time_sec": open_sec,
+                "ts": ts_iso,
+            }
+        )
 
     normalized.sort(key=lambda c: c["open_time_sec"])
     return normalized
@@ -214,7 +231,6 @@ def ensure_closed_1h_candles(candles: List[dict], now_epoch_sec: Optional[float]
 
 
 # ---------------- 5-पॉइंट सिग्नल मूल्यांकन ----------------
-
 def evaluate_5_point_signal(candles: List[dict], cfg: dict) -> Optional[str]:
     if len(candles) < 35:
         return None
@@ -234,7 +250,7 @@ def evaluate_5_point_signal(candles: List[dict], cfg: dict) -> Optional[str]:
     i = len(candles) - 1
     if any(
         x[i] is None
-        for x in [ema9, ema20, bb_upper, bb_lower, bb_bw, rsi_vals, macd_l, sig_l, hist_l, vol_sma20]
+        for x in (ema9, ema20, bb_upper, bb_lower, bb_bw, rsi_vals, macd_l, sig_l, hist_l, vol_sma20)
     ):
         return None
 
@@ -245,37 +261,40 @@ def evaluate_5_point_signal(candles: List[dict], cfg: dict) -> Optional[str]:
     candle_range = max(c_high - c_low, 1e-9)
     body = abs(c_close - c_open)
 
-    if (body / candle_range) < 0.35:
+    if (body / candle_range) < 0.15:
         return None
 
     recent_bw = [x for x in bb_bw[max(0, i - 5) : i] if x is not None]
     min_recent_bw = min(recent_bw) if recent_bw else bb_bw[i]
     squeeze_expanding = (bb_bw[i] is not None) and (bb_bw[i] >= min_recent_bw)
-    vol_spike = volumes[i] >= (vol_sma20[i] * cfg["vol_mult"])
+    val_spike = volumes[i] >= (vol_sma20[i] * cfg["vol_mult"])
 
-    if all([
-        (c_close > bb_upper[i]) and squeeze_expanding,
-        (c_close > ema9[i]) and (ema9[i] >= ema20[i]),
-        cfg["rsi_long_min"] <= rsi_vals[i] <= cfg["rsi_long_max"],
-        (macd_l[i] > sig_l[i]) and (hist_l[i] > 0) and (i > 0 and hist_l[i - 1] is not None and hist_l[i] >= hist_l[i - 1]),
-        vol_spike,
-    ]):
+    if all(
+        [
+            (c_close > bb_upper[i]) and squeeze_expanding,
+            (c_close > ema9[i]) and (ema9[i] >= ema20[i]),
+            cfg["rsi_long_min"] <= rsi_vals[i] <= cfg["rsi_long_max"],
+            (macd_l[i] > sig_l[i]) and (hist_l[i] > 0) and (i > 0 and hist_l[i - 1] is not None and hist_l[i] > hist_l[i - 1]),
+            val_spike,
+        ]
+    ):
         return "LONG"
 
-    if all([
-        (c_close < bb_lower[i]) and squeeze_expanding,
-        (c_close < ema9[i]) and (ema9[i] <= ema20[i]),
-        cfg["rsi_short_min"] <= rsi_vals[i] <= cfg["rsi_short_max"],
-        (macd_l[i] < sig_l[i]) and (hist_l[i] < 0) and (i > 0 and hist_l[i - 1] is not None and hist_l[i] <= hist_l[i - 1]),
-        vol_spike,
-    ]):
+    if all(
+        [
+            (c_close < bb_lower[i]) and squeeze_expanding,
+            (c_close < ema9[i]) and (ema9[i] <= ema20[i]),
+            cfg["rsi_short_min"] <= rsi_vals[i] <= cfg["rsi_short_max"],
+            (macd_l[i] < sig_l[i]) and (hist_l[i] < 0) and (i > 0 and hist_l[i - 1] is not None and hist_l[i] < hist_l[i - 1]),
+            val_spike,
+        ]
+    ):
         return "SHORT"
 
     return None
 
 
-# ---------------- पेपर ट्रेडिंग स्टेट व Telegram अलर्ट ----------------
-
+# ---------------- पेपर ट्रेड स्टेट व Telegram अलर्ट ----------------
 def load_paper_state() -> dict:
     if os.path.exists(PAPER_STATE_FILE):
         with open(PAPER_STATE_FILE, "r", encoding="utf-8") as f:
@@ -306,18 +325,204 @@ def send_telegram_message(text: str) -> None:
     payload = urllib.parse.urlencode({"chat_id": TELEGRAM_CHAT_ID, "text": text}).encode("utf-8")
     req = urllib.request.Request(url, data=payload, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=10):
+        with urllib.request.urlopen(req, timeout=15):
             pass
     except Exception as exc:
         print(f"Telegram send error: {exc}")
 
 
-def emit_alert(state: dict, event_key: str, message: str) -> Optional[str]:
+def generate_asset_chart(
+    candles: List[dict],
+    symbol: str,
+    label: str,
+    side: str,
+    entry: float,
+    sl: float,
+    t1: float,
+    t2: float,
+    stage_label: str,
+    stamp_type: Optional[str] = None,
+    out_path: Path = CHART_FILE,
+) -> Path:
+    sub = candles[-50:]
+    x = np.arange(len(sub))
+    closes = [float(c["close"]) for c in sub]
+    ema9_vals = ema(closes, 9)
+    ema20_vals = ema(closes, 20)
+
+    fig, ax = plt.subplots(figsize=(9.5, 5.2), dpi=130)
+    fig.patch.set_facecolor("#0f131a")
+    ax.set_facecolor("#0f131a")
+
+    for idx, row in enumerate(sub):
+        o, h, l, c = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
+        color = "#26a69a" if c >= o else "#ef5350"
+        ax.vlines(idx, l, h, color=color, linewidth=1.1)
+        body_low = min(o, c)
+        body_h = max(abs(c - o), (h - l) * 0.05, 1e-9)
+        ax.add_patch(
+            plt.Rectangle(
+                (idx - 0.32, body_low),
+                0.64,
+                body_h,
+                facecolor=color,
+                edgecolor=color,
+            )
+        )
+
+    valid_e9_x = [idx for idx, v in enumerate(ema9_vals) if v is not None]
+    valid_e9_y = [v for v in ema9_vals if v is not None]
+    if valid_e9_x:
+        ax.plot(valid_e9_x, valid_e9_y, color="#94a3b8", linewidth=1.2, label="EMA 9")
+
+    valid_e20_x = [idx for idx, v in enumerate(ema20_vals) if v is not None]
+    valid_e20_y = [v for v in ema20_vals if v is not None]
+    if valid_e20_x:
+        ax.plot(valid_e20_x, valid_e20_y, color="#ffa726", linewidth=1.2, label="EMA 20")
+
+    ax.axhline(entry, color="#ffffff", linestyle="-.", linewidth=1.3, label=f"Entry: {entry:.4f}")
+    ax.axhline(t1, color="#66bb6a", linestyle="--", linewidth=1.35, label=f"Target 1: {t1:.4f}")
+    ax.axhline(t2, color="#4dd0e1", linestyle="-.", linewidth=1.35, label=f"Target 2 (1:3): {t2:.4f}")
+    ax.axhline(sl, color="#ff5252", linestyle=":", linewidth=1.4, label=f"Stop Loss: {sl:.4f}")
+
+    ax.set_title(f"{stage_label} | {symbol} ({label}) - {side}", color="#e2e8f0", fontsize=10.5, pad=10)
+    ax.tick_params(colors="#94a3b8", labelsize=8.5)
+    ax.grid(True, linestyle="--", alpha=0.18, color="#94a3b8")
+    ax.legend(
+        loc="upper left",
+        fontsize=8,
+        facecolor="#1a202c",
+        edgecolor="#374151",
+        labelcolor="#e2e8f0",
+    )
+
+    if stamp_type in ("T1", "PASS", "FAIL"):
+        if stamp_type == "T1":
+            stamp_text = "TARGET 1 HIT"
+            stamp_color = "#38bdf8"
+            stamp_bg = "#082f49"
+        elif stamp_type == "PASS":
+            stamp_text = "PASSED (TARGET 2 HIT)"
+            stamp_color = "#4ade80"
+            stamp_bg = "#052e16"
+        else:
+            stamp_text = "FAILED (SL HIT)"
+            stamp_color = "#f87171"
+            stamp_bg = "#450a0a"
+
+        ax.text(
+            0.66,
+            0.80,
+            stamp_text,
+            transform=ax.transAxes,
+            fontsize=10.5,
+            fontweight="bold",
+            color=stamp_color,
+            ha="center",
+            va="center",
+            rotation=15,
+            bbox=dict(
+                boxstyle="round,pad=0.4",
+                facecolor=stamp_bg,
+                edgecolor=stamp_color,
+                alpha=0.88,
+            ),
+            zorder=20,
+        )
+
+    plt.tight_layout()
+    plt.savefig(out_path, facecolor=fig.get_facecolor())
+    plt.close(fig)
+    return out_path
+
+
+def send_telegram_photo(photo_path: Path, caption: str, fallback_text: str) -> None:
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+    try:
+        with open(photo_path, "rb") as img_file:
+            resp = requests_photo_multipart(url, TELEGRAM_CHAT_ID, caption[:1020], img_file.read())
+            if not resp:
+                send_telegram_message(fallback_text)
+    except Exception as exc:
+        print(f"Telegram photo error: {exc}")
+        send_telegram_message(fallback_text)
+
+
+def requests_photo_multipart(url: str, chat_id: str, caption: str, img_bytes: bytes) -> bool:
+    boundary = "----WebKitFormBoundary7MA4YWxkTrZu0gW"
+    lines: List[bytes] = []
+
+    def add_field(name: str, value: str) -> None:
+        lines.append(f"--{boundary}\r\n".encode("utf-8"))
+        lines.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
+        lines.append(f"{value}\r\n".encode("utf-8"))
+
+    add_field("chat_id", chat_id)
+    add_field("caption", caption)
+
+    lines.append(f"--{boundary}\r\n".encode("utf-8"))
+    lines.append(
+        f'Content-Disposition: form-data; name="photo"; filename="{CHART_FILE.name}"\r\n'.encode("utf-8")
+    )
+    lines.append(b"Content-Type: image/png\r\n\r\n")
+    lines.append(img_bytes)
+    lines.append(b"\r\n")
+    lines.append(f"--{boundary}--\r\n".encode("utf-8"))
+
+    body = b"".join(lines)
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        parsed = json.loads(resp.read().decode("utf-8"))
+        return bool(parsed.get("ok"))
+
+
+def emit_alert(
+    state: dict,
+    event_key: str,
+    message: str,
+    candles: Optional[List[dict]] = None,
+    symbol: str = "",
+    label: str = "",
+    side: str = "",
+    entry: float = 0.0,
+    sl: float = 0.0,
+    t1: float = 0.0,
+    t2: float = 0.0,
+    stage_label: str = "",
+    stamp_type: Optional[str] = None,
+) -> Optional[str]:
     if event_key in state["sent_events"]:
         return None
     state["sent_events"].append(event_key)
     if len(state["sent_events"]) > 1500:
         state["sent_events"] = state["sent_events"][-1500:]
+
+    if candles and len(candles) >= 5 and symbol:
+        try:
+            chart_path = generate_asset_chart(
+                candles=candles,
+                symbol=symbol,
+                label=label,
+                side=side,
+                entry=entry,
+                sl=sl,
+                t1=t1,
+                t2=t2,
+                stage_label=stage_label,
+                stamp_type=stamp_type,
+            )
+            send_telegram_photo(chart_path, message, message)
+            return message
+        except Exception as exc:
+            print(f"Chart build error for {symbol}: {exc}")
+
     send_telegram_message(message)
     return message
 
@@ -329,14 +534,12 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
         return alerts
 
     cfg = ASSETS_CONFIG[symbol]
+    label = cfg["label"]
     last_candle = candles[-1]
     candle_ts = str(last_candle["ts"])
-    high = float(last_candle["high"])
-    low = float(last_candle["low"])
     close = float(last_candle["close"])
 
     trade = state["open_trades"].get(symbol)
-
     if trade is not None:
         side = trade["side"]
         entry = float(trade["entry"])
@@ -345,6 +548,16 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
         target_1_3 = float(trade["target_1_3"])
         t1_hit = bool(trade["t1_hit"])
         risk_amount = float(trade["risk_amount"])
+        opened_at_str = str(trade.get("opened_at", ""))
+
+        check_candles = candles
+        if opened_at_str:
+            after_open = [c for c in candles if str(c.get("ts", "")) >= opened_at_str]
+            if after_open:
+                check_candles = after_open
+
+        high = max(float(c["high"]) for c in check_candles)
+        low = min(float(c["low"]) for c in check_candles)
 
         if side == "LONG":
             if (not t1_hit) and (high >= t1):
@@ -352,11 +565,24 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                 sl = max(sl, entry)
                 trade["t1_hit"] = True
                 trade["sl"] = sl
+                msg = (
+                    f"🔱 हंसराज मेघवाल 🔱 [CoinDCX PAPER | {symbol} ({label}) - LONG]\n"
+                    f"✅ TARGET 1 HIT | TS: {candle_ts} | SL -> Breakeven ({sl:.4f})"
+                )
                 sent = emit_alert(
                     state,
                     f"{symbol}:{trade['trade_id']}:T1_HIT",
-                    f"💰 हंसराज मेघवाल 💰\n📌 [CoinDCX PAPER | {symbol} - {cfg['label']}] T1 (1:1) HIT\n"
-                    f"Chart TS: {candle_ts} | SL -> Breakeven: {sl:.4f}\nTarget (1:3): {target_1_3:.4f}",
+                    msg,
+                    candles=candles,
+                    symbol=symbol,
+                    label=label,
+                    side=side,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=target_1_3,
+                    stage_label="TARGET 1 COMPLETED",
+                    stamp_type="T1",
                 )
                 if sent:
                     alerts.append(sent)
@@ -368,11 +594,24 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                     {**trade, "exit": target_1_3, "pnl": round(pnl, 2), "status": "WIN_1_3", "closed_at": candle_ts}
                 )
                 del state["open_trades"][symbol]
+                msg = (
+                    f"🔱 हंसराज मेघवाल 🔱 [CoinDCX PAPER | {symbol} ({label}) - LONG]\n"
+                    f"🏆 TARGET 2 (1:3) COMPLETED - PASSED | Entry: {entry:.4f} -> Exit: {target_1_3:.4f} | PnL: +{pnl:.2f}"
+                )
                 sent = emit_alert(
                     state,
                     f"{symbol}:{trade['trade_id']}:WIN_1_3",
-                    f"💰 हंसराज मेघवाल 💰\n✅ [CoinDCX PAPER | {symbol} - {cfg['label']}] 1:3 TARGET HIT\n"
-                    f"Entry: {entry:.4f} -> Exit: {target_1_3:.4f}\nPnL: +{pnl:.2f} | Balance: {state['paper_balance']:.2f}",
+                    msg,
+                    candles=candles,
+                    symbol=symbol,
+                    label=label,
+                    side=side,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=target_1_3,
+                    stage_label="TARGET 2 COMPLETED - PASSED",
+                    stamp_type="PASS",
                 )
                 if sent:
                     alerts.append(sent)
@@ -388,11 +627,24 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                     {**trade, "exit": sl, "pnl": round(pnl, 2), "status": status, "closed_at": candle_ts}
                 )
                 del state["open_trades"][symbol]
+                msg = (
+                    f"🔱 हंसराज मेघवाल 🔱 [CoinDCX PAPER | {symbol} ({label}) - LONG]\n"
+                    f"🛑 {status} - FAILED | Entry: {entry:.4f} -> Exit: {sl:.4f} | PnL: {pnl:.2f}"
+                )
                 sent = emit_alert(
                     state,
                     f"{symbol}:{trade['trade_id']}:{status}",
-                    f"💰 हंसराज मेघवाल 💰\n🛑 [CoinDCX PAPER | {symbol} - {cfg['label']}] {status}\n"
-                    f"Entry: {entry:.4f} -> Exit: {sl:.4f}\nPnL: {pnl:+.2f} | Balance: {state['paper_balance']:.2f}",
+                    msg,
+                    candles=candles,
+                    symbol=symbol,
+                    label=label,
+                    side=side,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=target_1_3,
+                    stage_label="SL HIT - FAILED",
+                    stamp_type="FAIL",
                 )
                 if sent:
                     alerts.append(sent)
@@ -404,11 +656,24 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                 sl = min(sl, entry)
                 trade["t1_hit"] = True
                 trade["sl"] = sl
+                msg = (
+                    f"🔱 हंसराज मेघवाल 🔱 [CoinDCX PAPER | {symbol} ({label}) - SHORT]\n"
+                    f"✅ TARGET 1 HIT | TS: {candle_ts} | SL -> Breakeven ({sl:.4f})"
+                )
                 sent = emit_alert(
                     state,
                     f"{symbol}:{trade['trade_id']}:T1_HIT",
-                    f"💰 हंसराज मेघवाल 💰\n📌 [CoinDCX PAPER | {symbol} - {cfg['label']}] T1 (1:1) HIT\n"
-                    f"Chart TS: {candle_ts} | SL -> Breakeven: {sl:.4f}\nTarget (1:3): {target_1_3:.4f}",
+                    msg,
+                    candles=candles,
+                    symbol=symbol,
+                    label=label,
+                    side=side,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=target_1_3,
+                    stage_label="TARGET 1 COMPLETED",
+                    stamp_type="T1",
                 )
                 if sent:
                     alerts.append(sent)
@@ -420,11 +685,24 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                     {**trade, "exit": target_1_3, "pnl": round(pnl, 2), "status": "WIN_1_3", "closed_at": candle_ts}
                 )
                 del state["open_trades"][symbol]
+                msg = (
+                    f"🔱 हंसराज मेघवाल 🔱 [CoinDCX PAPER | {symbol} ({label}) - SHORT]\n"
+                    f"🏆 TARGET 2 (1:3) COMPLETED - PASSED | Entry: {entry:.4f} -> Exit: {target_1_3:.4f} | PnL: +{pnl:.2f}"
+                )
                 sent = emit_alert(
                     state,
                     f"{symbol}:{trade['trade_id']}:WIN_1_3",
-                    f"💰 हंसराज मेघवाल 💰\n✅ [CoinDCX PAPER | {symbol} - {cfg['label']}] 1:3 TARGET HIT\n"
-                    f"Entry: {entry:.4f} -> Exit: {target_1_3:.4f}\nPnL: +{pnl:.2f} | Balance: {state['paper_balance']:.2f}",
+                    msg,
+                    candles=candles,
+                    symbol=symbol,
+                    label=label,
+                    side=side,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=target_1_3,
+                    stage_label="TARGET 2 COMPLETED - PASSED",
+                    stamp_type="PASS",
                 )
                 if sent:
                     alerts.append(sent)
@@ -440,11 +718,24 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                     {**trade, "exit": sl, "pnl": round(pnl, 2), "status": status, "closed_at": candle_ts}
                 )
                 del state["open_trades"][symbol]
+                msg = (
+                    f"🔱 हंसराज मेघवाल 🔱 [CoinDCX PAPER | {symbol} ({label}) - SHORT]\n"
+                    f"🛑 {status} - FAILED | Entry: {entry:.4f} -> Exit: {sl:.4f} | PnL: {pnl:.2f}"
+                )
                 sent = emit_alert(
                     state,
                     f"{symbol}:{trade['trade_id']}:{status}",
-                    f"💰 हंसराज मेघवाल 💰\n🛑 [CoinDCX PAPER | {symbol} - {cfg['label']}] {status}\n"
-                    f"Entry: {entry:.4f} -> Exit: {sl:.4f}\nPnL: {pnl:+.2f} | Balance: {state['paper_balance']:.2f}",
+                    msg,
+                    candles=candles,
+                    symbol=symbol,
+                    label=label,
+                    side=side,
+                    entry=entry,
+                    sl=sl,
+                    t1=t1,
+                    t2=target_1_3,
+                    stage_label="SL HIT - FAILED",
+                    stamp_type="FAIL",
                 )
                 if sent:
                     alerts.append(sent)
@@ -471,7 +762,7 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                 "trade_id": trade_id,
                 "symbol": symbol,
                 "coindcx_pair": cfg["coindcx_pair"],
-                "label": cfg["label"],
+                "label": label,
                 "timeframe": "1h",
                 "side": signal,
                 "entry": entry,
@@ -482,12 +773,25 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
                 "risk_amount": risk_amount,
                 "opened_at": candle_ts,
             }
+            msg = (
+                f"🔱 हंसराज मेघवाल 🔱 [CoinDCX PAPER OPEN 5/5 ({signal}) - {symbol} ({label})]\n"
+                f"Pair: {cfg['coindcx_pair']} | TS: {candle_ts}\n"
+                f"Entry: {entry:.4f} | T1 (1:1): {t1:.4f} | Target 2 (1:3): {target_1_3:.4f} | SL: {sl:.4f}"
+            )
             sent = emit_alert(
                 state,
                 f"{symbol}:{trade_id}:OPEN",
-                f"💰 हंसराज मेघवाल 💰\n🚀 [CoinDCX PAPER OPEN 5/5 {signal}] {symbol} ({cfg['label']}) | 1H Close\n"
-                f"Pair: {cfg['coindcx_pair']} | TS: {candle_ts}\nEntry: {entry:.4f}\nSL (1x): {sl:.4f}\n"
-                f"T1 (1:1 -> BE): {t1:.4f}\nTarget (1:3): {target_1_3:.4f}",
+                msg,
+                candles=candles,
+                symbol=symbol,
+                label=label,
+                side=signal,
+                entry=entry,
+                sl=sl,
+                t1=t1,
+                t2=target_1_3,
+                stage_label="NEW 1H PAPER TRADE ENTRY",
+                stamp_type=None,
             )
             if sent:
                 alerts.append(sent)
@@ -504,7 +808,7 @@ def run_coindcx_paper_bot() -> List[str]:
             raw_candles = fetch_coindcx_1h_candles(cfg["coindcx_pair"], limit=120)
             all_alerts.extend(process_paper_trade(symbol, raw_candles, state))
         except Exception as exc:
-            print(f"[{symbol} | {cfg['coindcx_pair']}] fetch/process error: {exc}")
+            print(f"[{symbol} ({cfg['coindcx_pair']})] fetch/process error: {exc}")
 
     state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
     save_paper_state(state)
