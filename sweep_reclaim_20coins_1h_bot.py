@@ -1,7 +1,7 @@
-import json
-import os
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -13,17 +13,16 @@ import numpy as np
 import pandas as pd
 import requests
 
+
 # --- Telegram कॉन्फ़िगरेशन ---
-TELEGRAM_BOT_TOKEN = os.getenv(
-    "TELEGRAM_BOT_TOKEN",
-    "8963851584:AAHDD47K5Q20qAURgsBIoMQhBwMfUhdyrxM",
-)
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "6292189019")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
 STATE_FILE = Path("paper_trades_1h_sweep.json")
 CHART_FILE = Path("paper_trade_chart.png")
 
-# --- 20 कॉइनों की वॉचलिस्ट ---
+
+# --- 20 कॉइन्स की सूची ---
 COINS_20: List[str] = [
     "BTC/USDT",
     "ETH/USDT",
@@ -53,14 +52,14 @@ class PaperTrade:
     trade_id: str
     symbol: str
     timeframe: str
-    direction: str          # "LONG" या "SHORT"
+    direction: str  # "LONG" या "SHORT"
     entry_price: float
     stop_loss: float
     target_1: float
     target_2: float
     confluence_score: int
     opened_at: str
-    status: str = "OPEN"    # "OPEN", "T1_HIT", "SEALED_T2", "SEALED_SL"
+    status: str = "OPEN"  # "OPEN", "T1_HIT", "SEALED_T2", "SEALED_SL"
     closed_at: Optional[str] = None
     t1_notified: bool = False
     t2_notified: bool = False
@@ -94,7 +93,7 @@ def send_telegram_photo(photo_path: Path, caption: str) -> bool:
         with open(photo_path, "rb") as img_file:
             resp = requests.post(
                 url,
-                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1024]},
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1020]},
                 files={"photo": img_file},
                 timeout=30,
             )
@@ -119,7 +118,7 @@ def fetch_coindcx_1h_ohlcv(
     limit: int = 120,
 ) -> pd.DataFrame:
     """
-    CoinDCX पब्लिक कैंडल API से बंद (closed) 1H OHLCV कैंडल्स लेकर DataFrame लौटाता है।
+    CoinDCX पब्लिक कैंडल API से बंद (closed) 1H OHLCV कैंडल लेकर DataFrame लौटाता है।
     """
     pair = symbol_to_coindcx_pair(symbol)
     url = "https://public.coindcx.com/market_data/candles"
@@ -144,12 +143,12 @@ def fetch_coindcx_1h_ohlcv(
         df["time_num"] = pd.to_numeric(df["time"], errors="coerce")
         df = df.sort_values("time_num").reset_index(drop=True)
 
-    # आखिरी चालू कैंडल को हटाकर केवल बंद 1H कैंडल्स रखें
+    # अस्थिर चालू कैंडल को बाहर केवल बंद कैंडल का डेटा रखें
     closed_df = df.iloc[:-1].copy()
-    for col in ("open", "high", "low", "close", "volume"):
+    for col in ["open", "high", "low", "close", "volume"]:
         closed_df[col] = pd.to_numeric(closed_df[col], errors="coerce")
 
-    closed_df = closed_df.dropna(subset=["open", "high", "low", "close", "volume"])
+    closed_df = closed_df.dropna(subset=["open", "high", "low", "close"])
     return closed_df.tail(limit).reset_index(drop=True)
 
 
@@ -158,10 +157,11 @@ def generate_trade_chart(
     trade: PaperTrade,
     stage_label: str,
     out_path: Path = CHART_FILE,
+    stamp_type: Optional[str] = None,  # "T1", "PASS", "FAIL", या None
 ) -> Path:
     """
-    आखिरी 50 बंद 1H कैंडल्स पर Entry, Target 1, Target 2 और Stop Loss की लाइन्स
-    तथा मौजूदा स्टेज का चार्ट बनाता है।
+    आखिरी 50 1H कैंडल पर Entry, Target 1, Target 2 और Stop Loss की लाइनें
+    तथा मौजूदा स्टेज का चार्ट (और सील बैज) बनाता है।
     """
     sub = df.tail(50).reset_index(drop=True)
     x = np.arange(len(sub))
@@ -175,7 +175,7 @@ def generate_trade_chart(
         color = "#26a69a" if c >= o else "#ef5350"
         ax.vlines(i, l, h, color=color, linewidth=1.1)
         body_low = min(o, c)
-        body_h = max(abs(c - o), (h - l) * 0.03, 1e-9)
+        body_h = max(abs(c - o), (h - l) * 0.05, 1e-9)
         ax.add_patch(
             plt.Rectangle(
                 (i - 0.32, body_low),
@@ -187,29 +187,29 @@ def generate_trade_chart(
         )
 
     if "ema_9" in sub.columns:
-        ax.plot(x, sub["ema_9"], color="#42a5f5", linewidth=1.2, label="EMA 9")
+        ax.plot(x, sub["ema_9"], color="#94a3b8", linewidth=1.2, label="EMA 9")
     if "ema_20" in sub.columns:
         ax.plot(x, sub["ema_20"], color="#ffa726", linewidth=1.2, label="EMA 20")
 
     ax.axhline(
         trade.entry_price,
         color="#ffffff",
-        linestyle="--",
+        linestyle="-.",
         linewidth=1.3,
         label=f"Entry: {trade.entry_price:.6f}",
     )
     ax.axhline(
         trade.target_1,
         color="#66bb6a",
-        linestyle="-.",
+        linestyle="--",
         linewidth=1.35,
         label=f"Target 1: {trade.target_1:.6f}",
     )
     ax.axhline(
         trade.target_2,
-        color="#00e676",
-        linestyle="-",
-        linewidth=1.55,
+        color="#4dd0e1",
+        linestyle="-.",
+        linewidth=1.35,
         label=f"Target 2 (Seal): {trade.target_2:.6f}",
     )
     ax.axhline(
@@ -221,20 +221,54 @@ def generate_trade_chart(
     )
 
     ax.set_title(
-        f"{stage_label} | {trade.symbol} ({trade.timeframe}) - {trade.direction} [{trade.confluence_score}/5]",
-        color="#eceff1",
+        f"{stage_label} | {trade.symbol} ({trade.timeframe}) - {trade.direction}",
+        color="#e2e8f0",
         fontsize=10.5,
         pad=10,
     )
-    ax.tick_params(colors="#b0bec5", labelsize=8.5)
-    ax.grid(True, linestyle="--", alpha=0.18, color="#90a4ae")
+    ax.tick_params(colors="#94a3b8", labelsize=8.5)
+    ax.grid(True, linestyle="--", alpha=0.18, color="#94a3b8")
     ax.legend(
         loc="upper left",
         fontsize=8,
         facecolor="#1a202c",
-        edgecolor="#37474f",
-        labelcolor="#eceff1",
+        edgecolor="#374151",
+        labelcolor="#e2e8f0",
     )
+
+    if stamp_type in ("T1", "PASS", "FAIL"):
+        if stamp_type == "T1":
+            stamp_text = "TARGET 1 HIT"
+            stamp_color = "#38bdf8"
+            stamp_bg = "#082f49"
+        elif stamp_type == "PASS":
+            stamp_text = "PASSED (TARGET 2 HIT)"
+            stamp_color = "#4ade80"
+            stamp_bg = "#052e16"
+        else:
+            stamp_text = "FAILED (SL HIT)"
+            stamp_color = "#f87171"
+            stamp_bg = "#450a0a"
+
+        ax.text(
+            0.66,
+            0.80,
+            stamp_text,
+            transform=ax.transAxes,
+            fontsize=10.5,
+            fontweight="bold",
+            color=stamp_color,
+            ha="center",
+            va="center",
+            rotation=15,
+            bbox=dict(
+                boxstyle="round,pad=0.4",
+                facecolor=stamp_bg,
+                edgecolor=stamp_color,
+                alpha=0.88,
+            ),
+            zorder=20,
+        )
 
     plt.tight_layout()
     plt.savefig(out_path, facecolor=fig.get_facecolor())
@@ -244,7 +278,7 @@ def generate_trade_chart(
 
 def add_1h_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
-    for col in ("open", "high", "low", "close", "volume"):
+    for col in ["open", "high", "low", "close", "volume"]:
         out[col] = pd.to_numeric(out[col], errors="coerce")
 
     out["ema_9"] = out["close"].ewm(span=9, adjust=False).mean()
@@ -261,9 +295,9 @@ def add_1h_indicators(df: pd.DataFrame) -> pd.DataFrame:
     rs = gain / loss.replace(0, np.nan)
     out["rsi"] = 100.0 - (100.0 / (1.0 + rs))
 
-    ema_12 = out["close"].ewm(span=12, adjust=False).mean()
-    ema_26 = out["close"].ewm(span=26, adjust=False).mean()
-    out["macd"] = ema_12 - ema_26
+    ema12 = out["close"].ewm(span=12, adjust=False).mean()
+    ema26 = out["close"].ewm(span=26, adjust=False).mean()
+    out["macd"] = ema12 - ema26
     out["macd_signal"] = out["macd"].ewm(span=9, adjust=False).mean()
     out["macd_hist"] = out["macd"] - out["macd_signal"]
 
@@ -278,35 +312,35 @@ def score_5_point_confluence(df: pd.DataFrame, direction: str) -> Tuple[int, Lis
     passed: List[str] = []
 
     if direction == "LONG":
-        if (curr["ema_9"] > prev["ema_9"]) and (curr["close"] >= curr["ema_9"] or curr["close"] >= curr["ema_20"]):
+        if curr["ema_9"] > prev["ema_9"] and curr["close"] > curr["ema_9"]:
             score += 1
             passed.append("EMA_9_20")
-        if (prev["low"] <= prev["bb_lower"] or curr["low"] <= curr["bb_lower"]) and (curr["close"] > curr["bb_lower"]):
+        if prev["low"] <= prev["bb_lower"] or curr["low"] <= curr["bb_lower"]:
             score += 1
             passed.append("BB_RECLAIM")
-        if pd.notna(curr["rsi"]) and pd.notna(prev["rsi"]) and curr["rsi"] > prev["rsi"] and curr["rsi"] < 55:
+        if pd.notna(curr["rsi"]) and pd.notna(prev["rsi"]) and curr["rsi"] > prev["rsi"]:
             score += 1
             passed.append("RSI_TURN")
         if pd.notna(curr["macd_hist"]) and pd.notna(prev["macd_hist"]) and curr["macd_hist"] > prev["macd_hist"]:
             score += 1
             passed.append("MACD_UP")
-        if pd.notna(curr["vol_sma_20"]) and curr["vol_sma_20"] > 0 and curr["volume"] >= 1.0 * curr["vol_sma_20"]:
+        if pd.notna(curr["vol_sma_20"]) and curr["vol_sma_20"] > 0 and curr["volume"] >= curr["vol_sma_20"]:
             score += 1
             passed.append("VOLUME")
     else:
-        if (curr["ema_9"] < prev["ema_9"]) and (curr["close"] <= curr["ema_9"] or curr["close"] <= curr["ema_20"]):
+        if curr["ema_9"] < prev["ema_9"] and curr["close"] < curr["ema_9"]:
             score += 1
             passed.append("EMA_9_20")
-        if (prev["high"] >= prev["bb_upper"] or curr["high"] >= curr["bb_upper"]) and (curr["close"] < curr["bb_upper"]):
+        if prev["high"] >= prev["bb_upper"] or curr["high"] >= curr["bb_upper"]:
             score += 1
             passed.append("BB_REJECT")
-        if pd.notna(curr["rsi"]) and pd.notna(prev["rsi"]) and curr["rsi"] < prev["rsi"] and curr["rsi"] > 45:
+        if pd.notna(curr["rsi"]) and pd.notna(prev["rsi"]) and curr["rsi"] < prev["rsi"]:
             score += 1
             passed.append("RSI_TURN")
         if pd.notna(curr["macd_hist"]) and pd.notna(prev["macd_hist"]) and curr["macd_hist"] < prev["macd_hist"]:
             score += 1
             passed.append("MACD_DOWN")
-        if pd.notna(curr["vol_sma_20"]) and curr["vol_sma_20"] > 0 and curr["volume"] >= 1.0 * curr["vol_sma_20"]:
+        if pd.notna(curr["vol_sma_20"]) and curr["vol_sma_20"] > 0 and curr["volume"] >= curr["vol_sma_20"]:
             score += 1
             passed.append("VOLUME")
 
@@ -340,17 +374,17 @@ def check_new_entry_signal(
 
     # LONG Sweep + Reclaim
     if (
-        last["low"] < range_low
-        and last["close"] > range_low
-        and last["close"] < range_high
-        and last["close"] > last["open"]
+        float(last["low"]) < range_low
+        and float(last["close"]) > range_low
+        and float(last["close"]) < range_high
+        and float(last["close"]) > float(last["open"])
     ):
         score, _ = score_5_point_confluence(data, "LONG")
         if score >= min_confluence:
             entry = float(last["close"])
             sl = float(last["low"]) * (1.0 - sl_buffer_pct)
             risk = max(entry - sl, 1e-12)
-            t1 = range_mid if range_mid > entry * 1.003 else entry + 1.5 * risk
+            t1 = range_mid if range_mid > entry * 1.002 else entry + risk * 1.5
             t2 = max(range_high, entry + rr_target_2 * risk)
             return PaperTrade(
                 trade_id=f"{symbol}_{timeframe}_{now_str}",
@@ -367,17 +401,17 @@ def check_new_entry_signal(
 
     # SHORT Sweep + Reclaim
     if (
-        last["high"] > range_high
-        and last["close"] < range_high
-        and last["close"] > range_low
-        and last["close"] < last["open"]
+        float(last["high"]) > range_high
+        and float(last["close"]) < range_high
+        and float(last["close"]) > range_low
+        and float(last["close"]) < float(last["open"])
     ):
         score, _ = score_5_point_confluence(data, "SHORT")
         if score >= min_confluence:
             entry = float(last["close"])
             sl = float(last["high"]) * (1.0 + sl_buffer_pct)
             risk = max(sl - entry, 1e-12)
-            t1 = range_mid if range_mid < entry * 0.997 else entry - 1.5 * risk
+            t1 = range_mid if range_mid < entry * 0.998 else entry - risk * 1.5
             t2 = min(range_low, entry - rr_target_2 * risk)
             return PaperTrade(
                 trade_id=f"{symbol}_{timeframe}_{now_str}",
@@ -437,10 +471,12 @@ def process_paper_trades(
                 trade.status = "SEALED_SL"
                 trade.sl_notified = True
                 trade.closed_at = now_str
-                chart_path = generate_trade_chart(data, trade, "SL HIT - SEALED")
+                chart_path = generate_trade_chart(
+                    data, trade, "SL HIT - FAILED", stamp_type="FAIL"
+                )
                 caption = (
-                    f"🛑 STOP LOSS HIT (SEALED)\n"
-                    f"Coin: {trade.symbol} ({trade.timeframe}) | LONG\n"
+                    "🛑 STOP LOSS HIT (SEALED - FAILED)\n"
+                    f"Coin: {trade.symbol} ({trade.timeframe}) | LONG [{trade.confluence_score}/5]\n"
                     f"Entry: {trade.entry_price:.6f}\n"
                     f"SL: {trade.stop_loss:.6f} | Close: {close_val:.6f}"
                 )
@@ -450,9 +486,11 @@ def process_paper_trades(
             if not trade.t1_notified and high_val >= trade.target_1:
                 trade.t1_notified = True
                 trade.status = "T1_HIT"
-                chart_path = generate_trade_chart(data, trade, "TARGET 1 COMPLETED")
+                chart_path = generate_trade_chart(
+                    data, trade, "TARGET 1 COMPLETED", stamp_type="T1"
+                )
                 caption = (
-                    f"✅ TARGET 1 COMPLETED\n"
+                    "✅ TARGET 1 COMPLETED\n"
                     f"Coin: {trade.symbol} ({trade.timeframe}) | LONG [{trade.confluence_score}/5]\n"
                     f"Entry: {trade.entry_price:.6f}\n"
                     f"Target 1 (T1): {trade.target_1:.6f} (High: {high_val:.6f})\n"
@@ -465,9 +503,11 @@ def process_paper_trades(
                 trade.t2_notified = True
                 trade.status = "SEALED_T2"
                 trade.closed_at = now_str
-                chart_path = generate_trade_chart(data, trade, "TARGET 2 COMPLETED - SEALED")
+                chart_path = generate_trade_chart(
+                    data, trade, "TARGET 2 COMPLETED - PASSED", stamp_type="PASS"
+                )
                 caption = (
-                    f"🔒 TARGET 2 COMPLETED (SEALED CONFIRMATION)\n"
+                    "🏆 TARGET 2 COMPLETED (SEALED CONFIRMATION - PASSED)\n"
                     f"Coin: {trade.symbol} ({trade.timeframe}) | LONG [{trade.confluence_score}/5]\n"
                     f"Entry: {trade.entry_price:.6f}\n"
                     f"Target 1 (T1): {trade.target_1:.6f}\n"
@@ -480,10 +520,12 @@ def process_paper_trades(
                 trade.status = "SEALED_SL"
                 trade.sl_notified = True
                 trade.closed_at = now_str
-                chart_path = generate_trade_chart(data, trade, "SL HIT - SEALED")
+                chart_path = generate_trade_chart(
+                    data, trade, "SL HIT - FAILED", stamp_type="FAIL"
+                )
                 caption = (
-                    f"🛑 STOP LOSS HIT (SEALED)\n"
-                    f"Coin: {trade.symbol} ({trade.timeframe}) | SHORT\n"
+                    "🛑 STOP LOSS HIT (SEALED - FAILED)\n"
+                    f"Coin: {trade.symbol} ({trade.timeframe}) | SHORT [{trade.confluence_score}/5]\n"
                     f"Entry: {trade.entry_price:.6f}\n"
                     f"SL: {trade.stop_loss:.6f} | Close: {close_val:.6f}"
                 )
@@ -493,9 +535,11 @@ def process_paper_trades(
             if not trade.t1_notified and low_val <= trade.target_1:
                 trade.t1_notified = True
                 trade.status = "T1_HIT"
-                chart_path = generate_trade_chart(data, trade, "TARGET 1 COMPLETED")
+                chart_path = generate_trade_chart(
+                    data, trade, "TARGET 1 COMPLETED", stamp_type="T1"
+                )
                 caption = (
-                    f"✅ TARGET 1 COMPLETED\n"
+                    "✅ TARGET 1 COMPLETED\n"
                     f"Coin: {trade.symbol} ({trade.timeframe}) | SHORT [{trade.confluence_score}/5]\n"
                     f"Entry: {trade.entry_price:.6f}\n"
                     f"Target 1 (T1): {trade.target_1:.6f} (Low: {low_val:.6f})\n"
@@ -508,9 +552,11 @@ def process_paper_trades(
                 trade.t2_notified = True
                 trade.status = "SEALED_T2"
                 trade.closed_at = now_str
-                chart_path = generate_trade_chart(data, trade, "TARGET 2 COMPLETED - SEALED")
+                chart_path = generate_trade_chart(
+                    data, trade, "TARGET 2 COMPLETED - PASSED", stamp_type="PASS"
+                )
                 caption = (
-                    f"🔒 TARGET 2 COMPLETED (SEALED CONFIRMATION)\n"
+                    "🏆 TARGET 2 COMPLETED (SEALED CONFIRMATION - PASSED)\n"
                     f"Coin: {trade.symbol} ({trade.timeframe}) | SHORT [{trade.confluence_score}/5]\n"
                     f"Entry: {trade.entry_price:.6f}\n"
                     f"Target 1 (T1): {trade.target_1:.6f}\n"
@@ -554,9 +600,11 @@ def run_bot_once(
         if new_trade is not None:
             trades.append(new_trade)
             enriched_df = add_1h_indicators(dfs_by_symbol[sym])
-            chart_path = generate_trade_chart(enriched_df, new_trade, "NEW ENTRY")
+            chart_path = generate_trade_chart(
+                enriched_df, new_trade, "NEW 1H PAPER TRADE ENTRY", stamp_type=None
+            )
             caption = (
-                f"🚀 NEW 1H PAPER TRADE ENTRY\n"
+                "🚀 NEW 1H PAPER TRADE ENTRY\n"
                 f"Coin: {new_trade.symbol} ({new_trade.timeframe})\n"
                 f"Side: {new_trade.direction} | Confluence: {new_trade.confluence_score}/5\n"
                 f"Entry: {new_trade.entry_price:.6f}\n"
