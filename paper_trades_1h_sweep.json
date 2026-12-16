@@ -180,10 +180,10 @@
     "target_2": 3.730622000000002,
     "confluence_score": 5,
     "opened_at": "2026-12-14 16:01 UTC",
-    "status": "T1_HIT",
-    "closed_at": null,
+    "status": "SEALED_T2",
+    "closed_at": "2026-12-16 16:01 UTC",
     "t1_notified": true,
-    "t2_notified": false,
+    "t2_notified": true,
     "sl_notified": false
   },
   {
@@ -282,9 +282,9 @@
     "target_2": 0.0035847399999999995,
     "confluence_score": 4,
     "opened_at": "2026-12-16 15:01 UTC",
-    "status": "OPEN",
+    "status": "T1_HIT",
     "closed_at": null,
-    "t1_notified": false,
+    "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
   }
