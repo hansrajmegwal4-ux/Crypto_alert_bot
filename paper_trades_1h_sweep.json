@@ -214,11 +214,11 @@
     "target_2": 0.0034147999999999982,
     "confluence_score": 5,
     "opened_at": "2026-12-16 01:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-16 15:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "XRP/USDT_1h_2026-12-16 08:02 UTC",
@@ -270,5 +270,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "BIGTIME/USDT_1h_2026-12-16 15:01 UTC",
+    "symbol": "BIGTIME/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.00406,
+    "stop_loss": 0.0042184200000000005,
+    "target_1": 0.004035,
+    "target_2": 0.0035847399999999995,
+    "confluence_score": 4,
+    "opened_at": "2026-12-16 15:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
