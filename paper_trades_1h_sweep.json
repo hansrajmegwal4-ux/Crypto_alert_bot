@@ -316,10 +316,10 @@
     "target_2": 46337.32200000001,
     "confluence_score": 4,
     "opened_at": "2026-12-16 19:01 UTC",
-    "status": "T1_HIT",
-    "closed_at": null,
+    "status": "SEALED_T2",
+    "closed_at": "2026-12-17 18:01 UTC",
     "t1_notified": true,
-    "t2_notified": false,
+    "t2_notified": true,
     "sl_notified": false
   },
   {
@@ -401,11 +401,11 @@
     "target_2": 3571.5473799999986,
     "confluence_score": 5,
     "opened_at": "2026-12-17 14:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-17 18:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "XRP/USDT_1h_2026-12-17 16:01 UTC",
@@ -469,11 +469,11 @@
     "target_2": 2.1758999999999995,
     "confluence_score": 4,
     "opened_at": "2026-12-17 16:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-17 18:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "SUI/USDT_1h_2026-12-17 16:01 UTC",
