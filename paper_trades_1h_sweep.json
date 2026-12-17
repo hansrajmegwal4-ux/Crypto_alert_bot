@@ -491,5 +491,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "XRP/USDT_1h_2026-12-17 22:01 UTC",
+    "symbol": "XRP/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.7803,
+    "stop_loss": 0.7938846,
+    "target_1": 0.7726999999999999,
+    "target_2": 0.7395461999999998,
+    "confluence_score": 4,
+    "opened_at": "2026-12-17 22:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
