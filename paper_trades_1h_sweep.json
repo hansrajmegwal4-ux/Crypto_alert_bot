@@ -338,5 +338,22 @@
     "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "ARB/USDT_1h_2026-12-17 01:01 UTC",
+    "symbol": "ARB/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.1,
+    "stop_loss": 0.1019034,
+    "target_1": 0.0986,
+    "target_2": 0.09428980000000001,
+    "confluence_score": 4,
+    "opened_at": "2026-12-17 01:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
