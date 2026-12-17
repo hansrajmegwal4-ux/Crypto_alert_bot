@@ -333,10 +333,10 @@
     "target_2": 57.407819999999994,
     "confluence_score": 4,
     "opened_at": "2026-12-16 19:01 UTC",
-    "status": "T1_HIT",
-    "closed_at": null,
+    "status": "SEALED_T2",
+    "closed_at": "2026-12-17 15:01 UTC",
     "t1_notified": true,
-    "t2_notified": false,
+    "t2_notified": true,
     "sl_notified": false
   },
   {
