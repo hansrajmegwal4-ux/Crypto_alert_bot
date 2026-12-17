@@ -503,9 +503,9 @@
     "target_2": 0.7395461999999998,
     "confluence_score": 4,
     "opened_at": "2026-12-17 22:01 UTC",
-    "status": "OPEN",
+    "status": "T1_HIT",
     "closed_at": null,
-    "t1_notified": false,
+    "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
   }
