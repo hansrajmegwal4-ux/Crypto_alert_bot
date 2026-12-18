@@ -1,9 +1,9 @@
-name: Commodity Liquidity Sweep Bot (5m)
+name: Commodity Liquidity Sweep Bot (1h)
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "0 * * * *"
 
 permissions:
   contents: write
