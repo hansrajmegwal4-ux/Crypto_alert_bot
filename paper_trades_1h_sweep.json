@@ -537,11 +537,11 @@
     "target_2": 0.04535,
     "confluence_score": 4,
     "opened_at": "2026-12-19 03:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-19 08:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "SUI/USDT_1h_2026-12-19 03:01 UTC",
