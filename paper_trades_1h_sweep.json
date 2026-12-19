@@ -525,5 +525,39 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "DOGE/USDT_1h_2026-12-19 03:01 UTC",
+    "symbol": "DOGE/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.04933,
+    "stop_loss": 0.05007996,
+    "target_1": 0.04765,
+    "target_2": 0.04535,
+    "confluence_score": 4,
+    "opened_at": "2026-12-19 03:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "SUI/USDT_1h_2026-12-19 03:01 UTC",
+    "symbol": "SUI/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.6052,
+    "stop_loss": 0.6145265999999999,
+    "target_1": 0.5852,
+    "target_2": 0.558,
+    "confluence_score": 4,
+    "opened_at": "2026-12-19 03:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
