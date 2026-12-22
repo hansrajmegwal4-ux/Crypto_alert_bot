@@ -622,9 +622,9 @@
     "target_2": 1515.0,
     "confluence_score": 3,
     "opened_at": "2026-12-22 08:01 UTC",
-    "status": "OPEN",
+    "status": "T1_HIT",
     "closed_at": null,
-    "t1_notified": false,
+    "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
   },
@@ -678,5 +678,39 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "DOT/USDT_1h_2026-12-22 11:02 UTC",
+    "symbol": "DOT/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 0.539,
+    "stop_loss": 0.5329320000000001,
+    "target_1": 0.5455000000000001,
+    "target_2": 0.5572039999999999,
+    "confluence_score": 4,
+    "opened_at": "2026-12-22 11:02 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "PAXG/USDT_1h_2026-12-22 11:02 UTC",
+    "symbol": "PAXG/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 3572.55,
+    "stop_loss": 3558.6584199999998,
+    "target_1": 3591.42,
+    "target_2": 3614.2247400000015,
+    "confluence_score": 3,
+    "opened_at": "2026-12-22 11:02 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
