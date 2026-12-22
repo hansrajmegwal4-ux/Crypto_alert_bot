@@ -17,6 +17,7 @@ import requests
 # --- Telegram कॉन्फ़िगरेशन ---
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+BOT_SCRIPT_NAME = Path(__file__).name
 
 STATE_FILE = Path("paper_trades_1h_sweep.json")
 CHART_FILE = Path("paper_trade_chart.png")
@@ -66,15 +67,23 @@ class PaperTrade:
     sl_notified: bool = False
 
 
+def _with_source_header(text: str) -> str:
+    header = f"📄 Source: {BOT_SCRIPT_NAME}"
+    if text.startswith(header):
+        return text
+    return f"{header}\n{text}"
+
+
 def send_telegram_message(text: str) -> bool:
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         print("[WARN] Telegram Bot Token या Chat ID मौजूद नहीं है।")
         return False
+    payload_text = _with_source_header(text)
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     try:
         resp = requests.post(
             url,
-            json={"chat_id": TELEGRAM_CHAT_ID, "text": text},
+            json={"chat_id": TELEGRAM_CHAT_ID, "text": payload_text},
             timeout=20,
         )
         resp.raise_for_status()
@@ -90,12 +99,13 @@ def send_telegram_photo(photo_path: Path, caption: str) -> bool:
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         print("[WARN] Telegram Bot Token या Chat ID मौजूद नहीं है।")
         return False
+    payload_caption = _with_source_header(caption)[:1020]
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
     try:
         with open(photo_path, "rb") as img_file:
             resp = requests.post(
                 url,
-                data={"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1020]},
+                data={"chat_id": TELEGRAM_CHAT_ID, "caption": payload_caption},
                 files={"photo": img_file},
                 timeout=30,
             )
