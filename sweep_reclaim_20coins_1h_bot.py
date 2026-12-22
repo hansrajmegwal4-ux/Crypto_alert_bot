@@ -78,7 +78,9 @@ def send_telegram_message(text: str) -> bool:
             timeout=20,
         )
         resp.raise_for_status()
-        return bool(resp.json().get("ok"))
+        ok = bool(resp.json().get("ok"))
+        print(f"[TG] sendMessage ok={ok}")
+        return ok
     except Exception as exc:
         print(f"[ERROR] Telegram मैसेज भेजने में त्रुटि: {exc}")
         return False
@@ -98,7 +100,9 @@ def send_telegram_photo(photo_path: Path, caption: str) -> bool:
                 timeout=30,
             )
         resp.raise_for_status()
-        return bool(resp.json().get("ok"))
+        ok = bool(resp.json().get("ok"))
+        print(f"[TG] sendPhoto ok={ok}")
+        return ok
     except Exception as exc:
         print(f"[ERROR] Telegram चार्ट भेजने में त्रुटि: {exc}")
         return send_telegram_message(caption)
@@ -352,7 +356,7 @@ def check_new_entry_signal(
     symbol: str,
     timeframe: str = "1h",
     range_lookback: int = 12,
-    min_confluence: int = 4,
+    min_confluence: int = 3,
     sl_buffer_pct: float = 0.002,
     rr_target_2: float = 3.0,
 ) -> Optional[PaperTrade]:
@@ -373,12 +377,7 @@ def check_new_entry_signal(
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     # LONG Sweep + Reclaim
-    if (
-        float(last["low"]) < range_low
-        and float(last["close"]) > range_low
-        and float(last["close"]) < range_high
-        and float(last["close"]) > float(last["open"])
-    ):
+    if float(last["low"]) <= range_low and float(last["close"]) > range_low:
         score, _ = score_5_point_confluence(data, "LONG")
         if score >= min_confluence:
             entry = float(last["close"])
@@ -400,12 +399,7 @@ def check_new_entry_signal(
             )
 
     # SHORT Sweep + Reclaim
-    if (
-        float(last["high"]) > range_high
-        and float(last["close"]) < range_high
-        and float(last["close"]) > range_low
-        and float(last["close"]) < float(last["open"])
-    ):
+    if float(last["high"]) >= range_high and float(last["close"]) < range_high:
         score, _ = score_5_point_confluence(data, "SHORT")
         if score >= min_confluence:
             entry = float(last["close"])
@@ -571,7 +565,7 @@ def run_bot_once(
     symbols: List[str],
     fetch_ohlcv_fn: Callable[[str, str], pd.DataFrame],
     timeframe: str = "1h",
-    min_confluence: int = 4,
+    min_confluence: int = 3,
 ) -> None:
     trades = load_trades()
     dfs_by_symbol: Dict[str, pd.DataFrame] = {}
@@ -584,9 +578,12 @@ def run_bot_once(
         except Exception as exc:
             print(f"[WARN] {sym} डेटा लाने में त्रुटि: {exc}")
 
+    print(f"[INFO] Sweep Reclaim डेटा मिला: {len(dfs_by_symbol)}/{len(symbols)} कॉइन्स")
+
     trades = process_paper_trades(trades, dfs_by_symbol)
     active_symbols = {t.symbol for t in trades if t.status in ("OPEN", "T1_HIT")}
 
+    new_signals = 0
     for sym in symbols:
         if sym in active_symbols or sym not in dfs_by_symbol:
             continue
@@ -598,6 +595,7 @@ def run_bot_once(
             min_confluence=min_confluence,
         )
         if new_trade is not None:
+            new_signals += 1
             trades.append(new_trade)
             enriched_df = add_1h_indicators(dfs_by_symbol[sym])
             chart_path = generate_trade_chart(
@@ -615,11 +613,11 @@ def run_bot_once(
             send_telegram_photo(chart_path, caption)
 
     save_trades(trades)
-    print(f"रन पूरा हुआ। कुल रिकॉर्डेड ट्रेड्स: {len(trades)}")
+    print(f"रन पूरा हुआ। नए सिग्नल: {new_signals} | कुल रिकॉर्डेड ट्रेड्स: {len(trades)}")
 
 
 if __name__ == "__main__":
     def coindcx_fetch_1h(symbol: str, tf: str) -> pd.DataFrame:
         return fetch_coindcx_1h_ohlcv(symbol=symbol, timeframe=tf, limit=120)
 
-    run_bot_once(COINS_20, coindcx_fetch_1h, timeframe="1h", min_confluence=4)
+    run_bot_once(COINS_20, coindcx_fetch_1h, timeframe="1h", min_confluence=3)
