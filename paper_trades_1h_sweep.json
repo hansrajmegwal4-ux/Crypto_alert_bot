@@ -593,5 +593,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "INJ/USDT_1h_2026-12-22 05:01 UTC",
+    "symbol": "INJ/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 5.014,
+    "stop_loss": 5.109198,
+    "target_1": 4.926500000000001,
+    "target_2": 4.7284060000000006,
+    "confluence_score": 3,
+    "opened_at": "2026-12-22 05:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
