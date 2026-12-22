@@ -831,5 +831,22 @@
     "t1_notified": true,
     "t2_notified": true,
     "sl_notified": false
+  },
+  {
+    "trade_id": "UNI/USDT_1h_2026-12-22 23:02 UTC",
+    "symbol": "UNI/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 4.472,
+    "stop_loss": 4.565112,
+    "target_1": 4.329000000000001,
+    "target_2": 4.163,
+    "confluence_score": 3,
+    "opened_at": "2026-12-22 23:02 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
