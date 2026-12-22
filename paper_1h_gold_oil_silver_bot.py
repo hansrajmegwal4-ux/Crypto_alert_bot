@@ -30,6 +30,7 @@ ASSETS_CONFIG: Dict[str, dict] = {
     "XAU/USDT": {
         "label": "Gold",
         "coindcx_pair": "B-XAU_USDT",
+        "fallback_ticker": "GC=F",
         "sl_pct": 0.010,
         "t1_rr": 1.0,
         "final_rr": 3.0,
@@ -43,6 +44,7 @@ ASSETS_CONFIG: Dict[str, dict] = {
     "CL/USDT": {
         "label": "Oil",
         "coindcx_pair": "B-CL_USDT",
+        "fallback_ticker": "CL=F",
         "sl_pct": 0.012,
         "t1_rr": 1.0,
         "final_rr": 3.0,
@@ -56,6 +58,7 @@ ASSETS_CONFIG: Dict[str, dict] = {
     "XAG/USDT": {
         "label": "Silver",
         "coindcx_pair": "B-XAG_USDT",
+        "fallback_ticker": "SI=F",
         "sl_pct": 0.015,
         "t1_rr": 1.0,
         "final_rr": 3.0,
@@ -181,23 +184,8 @@ def macd_12_26_9(
     return macd_line, signal_line, hist
 
 
-# ---------------- CoinDCX से डेटा लेना व बंद कैंडल निकालना ----------------
-def fetch_coindcx_1h_candles(pair: str, limit: int = 120) -> List[dict]:
-    params = urllib.parse.urlencode(
-        {
-            "pair": pair,
-            "interval": "1h",
-            "limit": str(limit),
-        }
-    )
-    url = f"{COINDCX_CANDLES_URL}?{params}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        raw_data = json.loads(resp.read().decode("utf-8"))
-
-    if not isinstance(raw_data, list):
-        return []
-
+# ---------------- डेटा लेना (CoinDCX + Fallback) व बंद कैंडल निकालना ----------------
+def _normalize_candle_list(raw_data: list) -> List[dict]:
     normalized: List[dict] = []
     for item in raw_data:
         if not isinstance(item, dict):
@@ -219,9 +207,74 @@ def fetch_coindcx_1h_candles(pair: str, limit: int = 120) -> List[dict]:
                 "ts": ts_iso,
             }
         )
-
     normalized.sort(key=lambda c: c["open_time_sec"])
     return normalized
+
+
+def fetch_coindcx_1h_candles(pair: str, limit: int = 120) -> List[dict]:
+    pairs_to_try = [pair]
+    if pair.startswith("B-"):
+        pairs_to_try.append(pair[2:].replace("_", ""))
+        pairs_to_try.append(pair[2:])
+
+    urls: List[str] = []
+    for p in pairs_to_try:
+        q = urllib.parse.urlencode({"pair": p, "interval": "1h", "limit": str(limit)})
+        urls.append(f"{COINDCX_CANDLES_URL}?{q}")
+        urls.append(f"https://public.coindcx.com/market_data/v3/candles?{q}")
+
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw_text = resp.read().decode("utf-8", errors="replace")
+                raw_data = json.loads(raw_text)
+                if not isinstance(raw_data, list) or len(raw_data) == 0:
+                    print(f"[GOLD/OIL/SILVER][DEBUG] empty/non-list from {url}: {raw_text[:120]}")
+                    continue
+                normalized = _normalize_candle_list(raw_data)
+                if normalized:
+                    return normalized
+        except Exception as exc:
+            print(f"[GOLD/OIL/SILVER][DEBUG] fetch failed for {url}: {exc}")
+
+    return []
+
+
+def fetch_fallback_1h_candles(ticker: str, limit: int = 120) -> List[dict]:
+    try:
+        import yfinance as yf
+
+        df = yf.download(ticker, period="10d", interval="1h", progress=False, auto_adjust=False)
+        if df is None or df.empty:
+            return []
+        if hasattr(df.columns, "nlevels") and df.columns.nlevels > 1:
+            df.columns = df.columns.get_level_values(0)
+
+        candles: List[dict] = []
+        for idx, row in df.tail(limit).iterrows():
+            ts_dt = idx.to_pydatetime()
+            if ts_dt.tzinfo is None:
+                ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+            else:
+                ts_dt = ts_dt.astimezone(timezone.utc)
+            open_sec = ts_dt.timestamp()
+            candles.append(
+                {
+                    "open": float(row["Open"]),
+                    "high": float(row["High"]),
+                    "low": float(row["Low"]),
+                    "close": float(row["Close"]),
+                    "volume": float(row.get("Volume", 0.0) or 0.0),
+                    "open_time_sec": open_sec,
+                    "ts": ts_dt.strftime("%Y-%m-%d %H:%M UTC"),
+                }
+            )
+        candles.sort(key=lambda c: c["open_time_sec"])
+        return candles
+    except Exception as exc:
+        print(f"[GOLD/OIL/SILVER][DEBUG] fallback yfinance failed for {ticker}: {exc}")
+        return []
 
 
 def ensure_closed_1h_candles(candles: List[dict], now_epoch_sec: Optional[float] = None) -> List[dict]:
@@ -823,7 +876,11 @@ def run_coindcx_paper_bot() -> List[str]:
     for symbol, cfg in ASSETS_CONFIG.items():
         try:
             raw_candles = fetch_coindcx_1h_candles(cfg["coindcx_pair"], limit=120)
-            print(f"[GOLD/OIL/SILVER][INFO] {symbol} ({cfg['coindcx_pair']}): {len(raw_candles)} candles")
+            source_tag = "coindcx"
+            if not raw_candles and cfg.get("fallback_ticker"):
+                raw_candles = fetch_fallback_1h_candles(cfg["fallback_ticker"], limit=120)
+                source_tag = f"fallback:{cfg['fallback_ticker']}"
+            print(f"[GOLD/OIL/SILVER][INFO] {symbol} ({cfg['coindcx_pair']} | {source_tag}): {len(raw_candles)} candles")
             all_alerts.extend(process_paper_trade(symbol, raw_candles, state))
         except Exception as exc:
             print(f"[GOLD/OIL/SILVER][ERROR] [{symbol} ({cfg['coindcx_pair']})] fetch/process error: {exc}")
