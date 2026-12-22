@@ -644,5 +644,39 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "ADA/USDT_1h_2026-12-22 09:01 UTC",
+    "symbol": "ADA/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 0.125,
+    "stop_loss": 0.1224546,
+    "target_1": 0.1288181,
+    "target_2": 0.1326362,
+    "confluence_score": 5,
+    "opened_at": "2026-12-22 09:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "DOT/USDT_1h_2026-12-22 09:01 UTC",
+    "symbol": "DOT/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 0.542,
+    "stop_loss": 0.535926,
+    "target_1": 0.5465,
+    "target_2": 0.5602220000000001,
+    "confluence_score": 4,
+    "opened_at": "2026-12-22 09:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
