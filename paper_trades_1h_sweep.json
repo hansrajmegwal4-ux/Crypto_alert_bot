@@ -707,11 +707,11 @@
     "target_2": 3614.2247400000015,
     "confluence_score": 3,
     "opened_at": "2026-12-22 11:02 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-22 14:02 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "LTC/USDT_1h_2026-12-22 12:02 UTC",
@@ -724,6 +724,23 @@
     "target_2": 40.50463999999998,
     "confluence_score": 3,
     "opened_at": "2026-12-22 12:02 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "PAXG/USDT_1h_2026-12-22 14:02 UTC",
+    "symbol": "PAXG/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 3571.93,
+    "stop_loss": 3548.0496799999996,
+    "target_1": 3585.065,
+    "target_2": 3643.5709600000005,
+    "confluence_score": 3,
+    "opened_at": "2026-12-22 14:02 UTC",
     "status": "OPEN",
     "closed_at": null,
     "t1_notified": false,
