@@ -20,11 +20,9 @@ DEFAULT_INITIAL_CAPITAL = 10000.0
 ONE_HOUR_SECONDS = 3600
 COINDCX_CANDLES_URL = "https://public.coindcx.com/market_data/candles/"
 
-TELEGRAM_BOT_TOKEN = os.getenv(
-    "TELEGRAM_BOT_TOKEN",
-    "8941051504:AAH0047KSQ2OglMrgzB1a40QfbWHTUNDyrM",
-).strip()
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "6292189019").strip()
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+BOT_SCRIPT_NAME = Path(__file__).name
 
 
 # CoinDCX पैर (समय पड़ने पर अपने CoinDCX मार्केट के अनुसार coindcx_pair अपडेट करें)
@@ -69,6 +67,13 @@ ASSETS_CONFIG: Dict[str, dict] = {
         "rsi_short_max": 47.0,
     },
 }
+
+
+def _with_source_header(text: str) -> str:
+    header = f"📄 Source: {BOT_SCRIPT_NAME}"
+    if text.startswith(header):
+        return text
+    return f"{header}\n{text}"
 
 
 # ---------------- इंडिकेटर गणना ----------------
@@ -318,17 +323,23 @@ def save_paper_state(state: dict) -> None:
     os.replace(tmp_path, PAPER_STATE_FILE)
 
 
-def send_telegram_message(text: str) -> None:
+def send_telegram_message(text: str) -> bool:
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        return
+        print("[GOLD/OIL/SILVER][WARN] Telegram Bot Token या Chat ID मौजूद नहीं है।")
+        return False
+    payload_text = _with_source_header(text)
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    payload = urllib.parse.urlencode({"chat_id": TELEGRAM_CHAT_ID, "text": text}).encode("utf-8")
+    payload = urllib.parse.urlencode({"chat_id": TELEGRAM_CHAT_ID, "text": payload_text}).encode("utf-8")
     req = urllib.request.Request(url, data=payload, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=15):
-            pass
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            parsed = json.loads(resp.read().decode("utf-8"))
+            ok = bool(parsed.get("ok"))
+            print(f"[GOLD/OIL/SILVER][TG] sendMessage ok={ok}")
+            return ok
     except Exception as exc:
-        print(f"Telegram send error: {exc}")
+        print(f"[GOLD/OIL/SILVER][ERROR] Telegram send error: {exc}")
+        return False
 
 
 def generate_asset_chart(
@@ -345,7 +356,6 @@ def generate_asset_chart(
     out_path: Path = CHART_FILE,
 ) -> Path:
     sub = candles[-50:]
-    x = np.arange(len(sub))
     closes = [float(c["close"]) for c in sub]
     ema9_vals = ema(closes, 9)
     ema20_vals = ema(closes, 20)
@@ -436,18 +446,21 @@ def generate_asset_chart(
     return out_path
 
 
-def send_telegram_photo(photo_path: Path, caption: str, fallback_text: str) -> None:
+def send_telegram_photo(photo_path: Path, caption: str, fallback_text: str) -> bool:
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        return
+        return False
+    payload_caption = _with_source_header(caption)[:1020]
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
     try:
         with open(photo_path, "rb") as img_file:
-            resp = requests_photo_multipart(url, TELEGRAM_CHAT_ID, caption[:1020], img_file.read())
-            if not resp:
-                send_telegram_message(fallback_text)
+            ok = requests_photo_multipart(url, TELEGRAM_CHAT_ID, payload_caption, img_file.read())
+            print(f"[GOLD/OIL/SILVER][TG] sendPhoto ok={ok}")
+            if not ok:
+                return send_telegram_message(fallback_text)
+            return ok
     except Exception as exc:
-        print(f"Telegram photo error: {exc}")
-        send_telegram_message(fallback_text)
+        print(f"[GOLD/OIL/SILVER][ERROR] Telegram photo error: {exc}")
+        return send_telegram_message(fallback_text)
 
 
 def requests_photo_multipart(url: str, chat_id: str, caption: str, img_bytes: bytes) -> bool:
@@ -500,10 +513,8 @@ def emit_alert(
 ) -> Optional[str]:
     if event_key in state["sent_events"]:
         return None
-    state["sent_events"].append(event_key)
-    if len(state["sent_events"]) > 1500:
-        state["sent_events"] = state["sent_events"][-1500:]
 
+    delivered = False
     if candles and len(candles) >= 5 and symbol:
         try:
             chart_path = generate_asset_chart(
@@ -518,12 +529,17 @@ def emit_alert(
                 stage_label=stage_label,
                 stamp_type=stamp_type,
             )
-            send_telegram_photo(chart_path, message, message)
-            return message
+            delivered = send_telegram_photo(chart_path, message, message)
         except Exception as exc:
-            print(f"Chart build error for {symbol}: {exc}")
+            print(f"[GOLD/OIL/SILVER] Chart build error for {symbol}: {exc}")
+            delivered = send_telegram_message(message)
+    else:
+        delivered = send_telegram_message(message)
 
-    send_telegram_message(message)
+    if delivered:
+        state["sent_events"].append(event_key)
+        if len(state["sent_events"]) > 1500:
+            state["sent_events"] = state["sent_events"][-1500:]
     return message
 
 
@@ -531,6 +547,7 @@ def process_paper_trade(symbol: str, raw_candles: List[dict], state: dict) -> Li
     alerts: List[str] = []
     candles = ensure_closed_1h_candles(raw_candles)
     if not candles:
+        print(f"[GOLD/OIL/SILVER][WARN] {symbol}: closed 1H candles खाली हैं।")
         return alerts
 
     cfg = ASSETS_CONFIG[symbol]
@@ -806,12 +823,14 @@ def run_coindcx_paper_bot() -> List[str]:
     for symbol, cfg in ASSETS_CONFIG.items():
         try:
             raw_candles = fetch_coindcx_1h_candles(cfg["coindcx_pair"], limit=120)
+            print(f"[GOLD/OIL/SILVER][INFO] {symbol} ({cfg['coindcx_pair']}): {len(raw_candles)} candles")
             all_alerts.extend(process_paper_trade(symbol, raw_candles, state))
         except Exception as exc:
-            print(f"[{symbol} ({cfg['coindcx_pair']})] fetch/process error: {exc}")
+            print(f"[GOLD/OIL/SILVER][ERROR] [{symbol} ({cfg['coindcx_pair']})] fetch/process error: {exc}")
 
     state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
     save_paper_state(state)
+    print(f"[GOLD/OIL/SILVER][DONE] alerts={len(all_alerts)} | open={len(state['open_trades'])}")
     return all_alerts
 
 
