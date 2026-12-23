@@ -848,5 +848,39 @@
     "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "BTC/USDT_1h_2026-12-23 16:01 UTC",
+    "symbol": "BTC/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 46677.58,
+    "stop_loss": 46040.34478,
+    "target_1": 46887.51,
+    "target_2": 48589.28566000001,
+    "confluence_score": 3,
+    "opened_at": "2026-12-23 16:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "LINK/USDT_1h_2026-12-23 16:01 UTC",
+    "symbol": "LINK/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 7.627,
+    "stop_loss": 7.5189319999999995,
+    "target_1": 7.65,
+    "target_2": 7.951204000000001,
+    "confluence_score": 3,
+    "opened_at": "2026-12-23 16:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
