@@ -911,11 +911,11 @@
     "target_2": 5.576,
     "confluence_score": 3,
     "opened_at": "2026-12-23 22:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-23 23:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "DOT/USDT_1h_2026-12-23 22:01 UTC",
@@ -928,10 +928,10 @@
     "target_2": 0.536664,
     "confluence_score": 3,
     "opened_at": "2026-12-23 22:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-23 23:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   }
 ]
