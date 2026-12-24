@@ -933,5 +933,39 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "AVAX/USDT_1h_2026-12-24 01:01 UTC",
+    "symbol": "AVAX/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 5.828,
+    "stop_loss": 5.888754,
+    "target_1": 5.715,
+    "target_2": 5.576,
+    "confluence_score": 3,
+    "opened_at": "2026-12-24 01:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "DOT/USDT_1h_2026-12-24 01:01 UTC",
+    "symbol": "DOT/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.558,
+    "stop_loss": 0.562122,
+    "target_1": 0.5495000000000001,
+    "target_2": 0.538,
+    "confluence_score": 3,
+    "opened_at": "2026-12-24 01:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
