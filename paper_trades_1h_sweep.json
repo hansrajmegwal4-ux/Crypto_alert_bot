@@ -962,11 +962,11 @@
     "target_2": 0.538,
     "confluence_score": 3,
     "opened_at": "2026-12-24 01:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-24 08:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "ATOM/USDT_1h_2026-12-24 05:02 UTC",
@@ -996,11 +996,11 @@
     "target_2": 448.64840000000004,
     "confluence_score": 3,
     "opened_at": "2026-12-24 07:02 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-24 08:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "ADA/USDT_1h_2026-12-24 07:02 UTC",
@@ -1030,6 +1030,23 @@
     "target_2": 0.04834777999999999,
     "confluence_score": 4,
     "opened_at": "2026-12-24 07:02 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
+  },
+  {
+    "trade_id": "SOL/USDT_1h_2026-12-24 08:02 UTC",
+    "symbol": "SOL/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 59.78,
+    "stop_loss": 59.97972,
+    "target_1": 59.235,
+    "target_2": 58.62,
+    "confluence_score": 3,
+    "opened_at": "2026-12-24 08:02 UTC",
     "status": "OPEN",
     "closed_at": null,
     "t1_notified": false,
