@@ -1052,5 +1052,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "ADA/USDT_1h_2026-12-24 10:01 UTC",
+    "symbol": "ADA/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.1307,
+    "stop_loss": 0.13176300000000002,
+    "target_1": 0.12875,
+    "target_2": 0.1263,
+    "confluence_score": 3,
+    "opened_at": "2026-12-24 10:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
