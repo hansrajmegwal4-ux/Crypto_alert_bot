@@ -1200,10 +1200,10 @@
     "target_2": 0.8082,
     "confluence_score": 3,
     "opened_at": "2026-12-25 13:01 UTC",
-    "status": "T1_HIT",
-    "closed_at": null,
+    "status": "SEALED_T2",
+    "closed_at": "2026-12-25 16:01 UTC",
     "t1_notified": true,
-    "t2_notified": false,
+    "t2_notified": true,
     "sl_notified": false
   }
 ]
