@@ -1171,5 +1171,22 @@
     "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "ATOM/USDT_1h_2026-12-25 03:01 UTC",
+    "symbol": "ATOM/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 0.971,
+    "stop_loss": 0.9799559999999999,
+    "target_1": 0.956,
+    "target_2": 0.936,
+    "confluence_score": 3,
+    "opened_at": "2026-12-25 03:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
