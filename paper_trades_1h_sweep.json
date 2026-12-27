@@ -1251,11 +1251,11 @@
     "target_2": 0.8242,
     "confluence_score": 3,
     "opened_at": "2026-12-26 05:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-27 14:02 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "LINK/USDT_1h_2026-12-26 05:02 UTC",
