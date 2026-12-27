@@ -1234,11 +1234,11 @@
     "target_2": 61.87,
     "confluence_score": 3,
     "opened_at": "2026-12-26 05:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-27 03:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   },
   {
     "trade_id": "XRP/USDT_1h_2026-12-26 05:01 UTC",
@@ -1302,10 +1302,10 @@
     "target_2": 0.952,
     "confluence_score": 3,
     "opened_at": "2026-12-27 02:01 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-27 03:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   }
 ]
