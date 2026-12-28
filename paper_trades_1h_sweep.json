@@ -1409,5 +1409,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "LTC/USDT_1h_2026-12-28 09:01 UTC",
+    "symbol": "LTC/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 40.59,
+    "stop_loss": 40.15952,
+    "target_1": 41.49,
+    "target_2": 42.59,
+    "confluence_score": 3,
+    "opened_at": "2026-12-28 09:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
