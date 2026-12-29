@@ -27,17 +27,14 @@ CHART_FILE = Path("paper_trade_chart.png")
 COINS_20: List[str] = [
     "BTC/USDT",
     "ETH/USDT",
-    "SOL/USDT",
     "XRP/USDT",
     "LINK/USDT",
     "TRX/USDT",
-    "INJ/USDT",
     "UNI/USDT",
     "ATOM/USDT",
     "ARB/USDT",
     "NEAR/USDT",
     "LTC/USDT",
-    "PAXG/USDT",
     "BIGTIME/USDT",
 ]
 
