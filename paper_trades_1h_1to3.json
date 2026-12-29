@@ -15,5 +15,22 @@
     "result": "STOP LOSS HIT - FAILED",
     "rr_achieved": "-1:1",
     "closed_at": "2026-12-14T03:01:47.550692+00:00"
+  },
+  {
+    "trade_id": "UNI/USDT_LONG_2026-12-28 23:00:00+00:00",
+    "symbol": "UNI/USDT",
+    "side": "LONG",
+    "leverage": 10,
+    "entry": 4.637,
+    "sl": 4.4251320000000005,
+    "t1": 4.848867999999999,
+    "t2": 5.272603999999997,
+    "t1_hit": false,
+    "status": "CLOSED",
+    "opened_at": "2026-12-29T00:01:42.529253+00:00",
+    "exit_price": 4.4251320000000005,
+    "result": "STOP LOSS HIT - FAILED",
+    "rr_achieved": "-1:1",
+    "closed_at": "2026-12-29T00:01:46.882921+00:00"
   }
 ]
