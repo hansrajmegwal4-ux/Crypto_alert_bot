@@ -1477,5 +1477,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "NEAR/USDT_1h_2026-12-29 02:01 UTC",
+    "symbol": "NEAR/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 2.207,
+    "stop_loss": 2.223438,
+    "target_1": 2.1645000000000003,
+    "target_2": 2.112,
+    "confluence_score": 3,
+    "opened_at": "2026-12-29 02:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
