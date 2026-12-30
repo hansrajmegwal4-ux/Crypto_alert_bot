@@ -1591,10 +1591,10 @@
     "target_2": 47340.829999999994,
     "confluence_score": 3,
     "opened_at": "2026-12-30 10:02 UTC",
-    "status": "OPEN",
-    "closed_at": null,
+    "status": "SEALED_SL",
+    "closed_at": "2026-12-30 15:01 UTC",
     "t1_notified": false,
     "t2_notified": false,
-    "sl_notified": false
+    "sl_notified": true
   }
 ]
