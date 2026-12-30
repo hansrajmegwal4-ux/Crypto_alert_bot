@@ -1579,5 +1579,22 @@
     "t1_notified": true,
     "t2_notified": false,
     "sl_notified": false
+  },
+  {
+    "trade_id": "BTC/USDT_1h_2026-12-30 10:02 UTC",
+    "symbol": "BTC/USDT",
+    "timeframe": "1h",
+    "direction": "SHORT",
+    "entry_price": 48654.95,
+    "stop_loss": 49092.99,
+    "target_1": 48291.855,
+    "target_2": 47340.829999999994,
+    "confluence_score": 3,
+    "opened_at": "2026-12-30 10:02 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
