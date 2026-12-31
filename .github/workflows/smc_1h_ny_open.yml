@@ -2,9 +2,7 @@ name: 1H SMC NY-Open Multi-Coin Bot
 
 on:
   schedule:
-    # हर घंटे 00 मिनट पर (UTC)
     - cron: "0 * * * *"
-    # NY Open (DST/STD) के आसपास अतिरिक्त बैकअप रन (13:30, 14:00, 14:30, 15:00 UTC)
     - cron: "30 13 * * *"
     - cron: "30 14 * * *"
   workflow_dispatch:
@@ -36,7 +34,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests
+          python -m pip install -r requirements.txt matplotlib
 
       - name: Run 1H SMC Bot
         env:
