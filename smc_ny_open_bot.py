@@ -7,7 +7,7 @@ import requests
 
 SCRIPT_NAME = os.path.basename(__file__) if "__file__" in globals() else "smc_ny_open_bot.py"
 
-DEFAULT_TELEGRAM_BOT_TOKEN = "8963851584:AAHDD47K5Q20qAURgsBIoMQhBwMfUhdyrxM"
+DEFAULT_TELEGRAM_BOT_TOKEN = ""
 DEFAULT_TELEGRAM_CHAT_ID = "6292189019"
 
 WATCHLIST_PAIRS: Dict[str, str] = {
@@ -55,27 +55,78 @@ class Signal:
     tp_1_3: float
 
 
-def fetch_coindcx_candles(pair: str, resolution: str, limit: int = 300) -> List[Candle]:
-    url = "https://public.coindcx.com/market_data/candles"
-    params = {"pair": pair, "resolution": resolution, "limit": limit}
-    resp = requests.get(url, params=params, timeout=15)
-    resp.raise_for_status()
-    raw = resp.json()
-
+def _parse_klines(raw_klines: list) -> List[Candle]:
     candles: List[Candle] = []
-    for row in reversed(raw):
-        ts = datetime.fromtimestamp(int(row["time"]) / 1000, tz=timezone.utc)
+    for row in raw_klines:
+        ts = datetime.fromtimestamp(int(row[0]) / 1000, tz=timezone.utc)
         candles.append(
             Candle(
                 ts=ts,
-                open=float(row["open"]),
-                high=float(row["high"]),
-                low=float(row["low"]),
-                close=float(row["close"]),
-                volume=float(row.get("volume", 0.0)),
+                open=float(row[1]),
+                high=float(row[2]),
+                low=float(row[3]),
+                close=float(row[4]),
+                volume=float(row[5]),
             )
         )
     return candles
+
+
+def fetch_coindcx_candles(pair: str, resolution: str, limit: int = 300) -> List[Candle]:
+    symbol = pair.replace("B-", "").replace("_", "")
+    interval_map = {"1h": "1h", "5m": "5m"}
+    interval = interval_map.get(resolution, resolution)
+
+    # 1) CoinDCX public endpoints (alternate formats)
+    coindcx_attempts = [
+        ("https://public.coindcx.com/market_data/candles", {"pair": pair, "resolution": resolution, "limit": limit}),
+        ("https://public.coindcx.com/market_data/candlesticks", {"pair": symbol, "resolution": resolution, "limit": limit}),
+    ]
+    for url, params in coindcx_attempts:
+        try:
+            resp = requests.get(url, params=params, timeout=15)
+            if resp.status_code == 200:
+                raw = resp.json()
+                if isinstance(raw, list) and raw:
+                    candles: List[Candle] = []
+                    for row in reversed(raw):
+                        ts = datetime.fromtimestamp(int(row["time"]) / 1000, tz=timezone.utc)
+                        candles.append(
+                            Candle(
+                                ts=ts,
+                                open=float(row["open"]),
+                                high=float(row["high"]),
+                                low=float(row["low"]),
+                                close=float(row["close"]),
+                                volume=float(row.get("volume", 0.0)),
+                            )
+                        )
+                    return candles
+        except Exception:
+            pass
+
+    # 2) Fallback: Binance USD-M Futures klines
+    try:
+        resp = requests.get(
+            "https://fapi.binance.com/fapi/v1/klines",
+            params={"symbol": symbol, "interval": interval, "limit": min(limit, 500)},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            raw = resp.json()
+            if isinstance(raw, list) and raw:
+                return _parse_klines(raw)
+    except Exception:
+        pass
+
+    # 3) Fallback: Binance Spot klines (e.g., PAXGUSDT)
+    resp = requests.get(
+        "https://api.binance.com/api/v3/klines",
+        params={"symbol": symbol, "interval": interval, "limit": min(limit, 500)},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return _parse_klines(resp.json())
 
 
 def get_pre_ny_open_1h_range(candles_1h: List[Candle], ny_open_utc_hour: int = 14) -> Optional[Candle]:
@@ -98,7 +149,7 @@ def find_latest_fvg(candles_5m: List[Candle], side: str, lookback: int = 20):
 def detect_mss(candles_5m: List[Candle], side: str, sweep_idx: int, swing_lookback: int = 6) -> Optional[int]:
     if sweep_idx + 2 >= len(candles_5m):
         return None
-    window = candles_5m[max(0, sweep_idx - swing_lookback):sweep_idx]
+    window = candles_5m[max(0, sweep_idx - swing_lookback) : sweep_idx]
     if not window:
         return None
     if side == "LONG":
@@ -208,7 +259,6 @@ def build_entry_message(sig: Signal) -> str:
 
 def generate_trade_chart(sig: Signal, candles_5m: List[Candle], out_path: str = "smc_trade_chart.png") -> str:
     recent = candles_5m[-60:]
-    xs = list(range(len(recent)))
 
     plt.style.use("dark_background")
     fig, ax = plt.subplots(figsize=(9, 4.5), dpi=130)
