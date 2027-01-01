@@ -1,22 +1,32 @@
+import json
 import os
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 import matplotlib.pyplot as plt
 import requests
 
-SCRIPT_NAME = os.path.basename(__file__) if "__file__" in globals() else "smc_1d_1h_bot.py"
-BOT_NAME = os.getenv("BOT_NAME", "SMC 1D/1H Bot")
+SCRIPT_NAME = os.path.basename(__file__) if "__file__" in globals() else "smc_crypto_bot.py"
+BOT_NAME = os.getenv("BOT_NAME", "SMC Crypto + Commodities Bot")
 OWNER_NAME = "हंसराज मेघवाल"
+
+STATE_FILE = os.getenv("SMC_CRYPTO_STATE_FILE", "smc_crypto_state.json")
+PAPER_TRADES_FILE = os.getenv("SMC_CRYPTO_PAPER_FILE", "smc_crypto_paper_trades.json")
+
+CRYPTO_HTF_RESOLUTION = os.getenv("CRYPTO_HTF_RESOLUTION", "4h")
+CRYPTO_LTF_RESOLUTION = os.getenv("CRYPTO_LTF_RESOLUTION", "15m")
+DROP_FORMING_CANDLE = os.getenv("DROP_FORMING_CANDLE", "true").lower() == "true"
+REQUIRE_FVG_CE_ENTRY = os.getenv("REQUIRE_FVG_CE_ENTRY", "true").lower() == "true"
+RETRACE_LOOKBACK_15M = int(os.getenv("RETRACE_LOOKBACK_15M", "6"))
 
 DEFAULT_TELEGRAM_BOT_TOKEN = ""
 DEFAULT_TELEGRAM_CHAT_ID = "6292189019"
 
-WATCHLIST_PAIRS: Dict[str, str] = {
+# Crypto watchlist (USDT pairs)
+CRYPTO_WATCHLIST_PAIRS: Dict[str, str] = {
     "BTCUSDT": "B-BTC_USDT",
     "ETHUSDT": "B-ETH_USDT",
     "SOLUSDT": "B-SOL_USDT",
-    "PAXGUSDT": "B-PAXG_USDT",
     "XRPUSDT": "B-XRP_USDT",
     "BNBUSDT": "B-BNB_USDT",
     "AVAXUSDT": "B-AVAX_USDT",
@@ -28,6 +38,23 @@ WATCHLIST_PAIRS: Dict[str, str] = {
     "APTUSDT": "B-APT_USDT",
     "ARBUSDT": "B-ARB_USDT",
     "LTCUSDT": "B-LTC_USDT",
+}
+
+# Added Gold, Silver, Oil + 4-5 extra pairs (Yahoo Finance fallback symbols)
+EXTRA_WATCHLIST_PAIRS: Dict[str, str] = {
+    "XAUUSDT": "GC=F",       # Gold
+    "PAXGUSDT": "B-PAXG_USDT", # Tokenized Gold (CoinDCX/OKX/KuCoin)
+    "XAGUSDT": "SI=F",       # Silver
+    "OILUSDT": "CL=F",       # Crude Oil (WTI)
+    "DOTUSDT": "B-DOT_USDT",   # Extra crypto 1
+    "UNIUSDT": "B-UNI_USDT",   # Extra crypto 2
+    "ATOMUSDT": "B-ATOM_USDT", # Extra crypto 3
+    "TRXUSDT": "B-TRX_USDT",   # Extra crypto 4
+}
+
+ALL_WATCHLIST_PAIRS: Dict[str, str] = {
+    **CRYPTO_WATCHLIST_PAIRS,
+    **EXTRA_WATCHLIST_PAIRS,
 }
 
 
@@ -42,20 +69,57 @@ class Candle:
 
 
 @dataclass
-class Signal:
+class Zone:
+    kind: str      # OB | FVG
+    side: str      # BULLISH | BEARISH
+    low: float
+    high: float
+    mid_50: float
+    index: int
+
+
+@dataclass
+class CryptoSignal:
     symbol: str
     pair: str
+    htf: str
+    ltf: str
+    trend: str
+    structure_event: str
+    confluence: str
     side: str
-    anchor_ts: datetime
-    anchor_high: float
-    anchor_low: float
-    sweep_extreme: float
-    fvg_low: float
-    fvg_high: float
+    zone_low: float
+    zone_high: float
+    mid_50: float
+    retrace_ts: datetime
     entry: float
     sl: float
-    tp_1_2: float
-    tp_1_3: float
+    tp_1: float
+    tp_2: float
+    ts: datetime
+
+    @property
+    def dedup_key(self) -> str:
+        return (
+            f"{self.symbol}:{self.htf}:{self.ltf}:{self.side}:"
+            f"{self.structure_event}:{self.confluence}:"
+            f"{round(self.zone_low, 6)}:{round(self.zone_high, 6)}"
+        )
+
+
+@dataclass
+class PaperTrade:
+    trade_id: str
+    symbol: str
+    side: str
+    confluence: str
+    entry: float
+    sl: float
+    tp_1: float
+    tp_2: float
+    status: str  # OPEN | T1_HIT | SEALED_T2 | SEALED_SL
+    opened_at: str
+    updated_at: str
 
 
 def normalize_candles(candles: List[Candle]) -> List[Candle]:
@@ -63,12 +127,83 @@ def normalize_candles(candles: List[Candle]) -> List[Candle]:
     return [by_ts[ts] for ts in sorted(by_ts.keys())]
 
 
-def fetch_candles(pair: str, resolution: str, limit: int = 300) -> List[Candle]:
+def drop_forming_if_needed(candles: List[Candle], resolution: str) -> List[Candle]:
+    if not DROP_FORMING_CANDLE or len(candles) < 3:
+        return candles
+    sec_map = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+    period = sec_map.get(resolution, 900)
+    now_ts = datetime.now(timezone.utc).timestamp()
+    if (candles[-1].ts.timestamp() + period) > now_ts:
+        return candles[:-1]
+    return candles
+
+
+def fetch_yahoo_candles(yf_symbol: str, resolution: str, limit: int = 300) -> List[Candle]:
+    interval_map = {"15m": "15m", "1h": "60m", "4h": "60m", "1d": "1d"}
+    range_map = {"15m": "10d", "1h": "30d", "4h": "60d", "1d": "180d"}
+    interval = interval_map.get(resolution, "60m")
+    rng = range_map.get(resolution, "60d")
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    resp = requests.get(
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_symbol}",
+        params={"interval": interval, "range": rng},
+        headers=headers,
+        timeout=15,
+    )
+    resp.raise_for_status()
+    result = ((resp.json().get("chart") or {}).get("result") or [None])[0]
+    if not result:
+        return []
+    timestamps = result.get("timestamp") or []
+    quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    vols = quote.get("volume") or []
+
+    parsed: List[Candle] = []
+    for ts, o, h, l, c, v in zip(timestamps, opens, highs, lows, closes, vols):
+        if None in (ts, o, h, l, c):
+            continue
+        parsed.append(
+            Candle(
+                ts=datetime.fromtimestamp(int(ts), tz=timezone.utc),
+                open=float(o),
+                high=float(h),
+                low=float(l),
+                close=float(c),
+                volume=float(v or 0.0),
+            )
+        )
+    norm = normalize_candles(parsed)
+    if resolution == "4h" and len(norm) >= 4:
+        grouped: List[Candle] = []
+        for i in range(0, len(norm) - 3, 4):
+            chunk = norm[i : i + 4]
+            grouped.append(
+                Candle(
+                    ts=chunk[0].ts,
+                    open=chunk[0].open,
+                    high=max(x.high for x in chunk),
+                    low=min(x.low for x in chunk),
+                    close=chunk[-1].close,
+                    volume=sum(x.volume for x in chunk),
+                )
+            )
+        norm = grouped
+    return drop_forming_if_needed(norm[-limit:], resolution)
+
+
+def fetch_crypto_candles(pair: str, resolution: str, limit: int = 300) -> List[Candle]:
+    if pair.endswith("=F"):
+        return fetch_yahoo_candles(pair, resolution, limit=limit)
+
     symbol = pair.replace("B-", "").replace("_", "")
     base = symbol[:-4] if symbol.endswith("USDT") else symbol
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    # 1) CoinDCX public attempts
     coindcx_attempts = [
         ("https://public.coindcx.com/market_data/candles", {"pair": pair, "resolution": resolution, "limit": limit}),
         ("https://public.coindcx.com/market_data/candlesticks", {"pair": symbol, "resolution": resolution, "limit": limit}),
@@ -90,16 +225,15 @@ def fetch_candles(pair: str, resolution: str, limit: int = 300) -> List[Candle]:
                         )
                         for row in raw
                     ]
-                    return normalize_candles(parsed)[-limit:]
+                    return drop_forming_if_needed(normalize_candles(parsed)[-limit:], resolution)
         except Exception:
             pass
 
-    # 2) Fallback: OKX public candles (1D / 1H)
     try:
-        okx_bar = "1D" if resolution == "1d" else "1H"
+        okx_map = {"4h": "4H", "1h": "1H", "15m": "15m", "1d": "1D"}
         resp = requests.get(
             "https://www.okx.com/api/v5/market/candles",
-            params={"instId": f"{base}-USDT", "bar": okx_bar, "limit": str(min(limit, 300))},
+            params={"instId": f"{base}-USDT", "bar": okx_map.get(resolution, "4H"), "limit": str(min(limit, 300))},
             headers=headers,
             timeout=15,
         )
@@ -117,15 +251,14 @@ def fetch_candles(pair: str, resolution: str, limit: int = 300) -> List[Candle]:
                     )
                     for row in data
                 ]
-                return normalize_candles(parsed)[-limit:]
+                return drop_forming_if_needed(normalize_candles(parsed)[-limit:], resolution)
     except Exception:
         pass
 
-    # 3) Fallback: KuCoin public candles (1day / 1hour)
-    kucoin_type = "1day" if resolution == "1d" else "1hour"
+    kucoin_map = {"4h": "4hour", "1h": "1hour", "15m": "15min", "1d": "1day"}
     resp = requests.get(
         "https://api.kucoin.com/api/v1/market/candles",
-        params={"type": kucoin_type, "symbol": f"{base}-USDT"},
+        params={"type": kucoin_map.get(resolution, "4hour"), "symbol": f"{base}-USDT"},
         headers=headers,
         timeout=15,
     )
@@ -142,186 +275,238 @@ def fetch_candles(pair: str, resolution: str, limit: int = 300) -> List[Candle]:
         )
         for row in rows
     ]
-    return normalize_candles(parsed)[-limit:]
+    return drop_forming_if_needed(normalize_candles(parsed)[-limit:], resolution)
 
 
-def get_anchor_1d_range(candles_1d: List[Candle], latest_ts: datetime) -> Optional[Candle]:
-    candidates = [c for c in candles_1d if c.ts < latest_ts]
-    return candidates[-1] if candidates else None
+def detect_structure_and_event(candles: List[Candle], lookback: int = 3) -> Tuple[str, str]:
+    highs: List[Tuple[int, float]] = []
+    lows: List[Tuple[int, float]] = []
+    n = len(candles)
+    for i in range(lookback, n - lookback):
+        window = candles[i - lookback : i + lookback + 1]
+        if candles[i].high == max(c.high for c in window):
+            highs.append((i, candles[i].high))
+        if candles[i].low == min(c.low for c in window):
+            lows.append((i, candles[i].low))
+
+    if len(highs) < 2 or len(lows) < 2:
+        return ("SIDEWAYS", "NONE")
+
+    last_h, prev_h = highs[-1][1], highs[-2][1]
+    last_l, prev_l = lows[-1][1], lows[-2][1]
+    last_close = candles[-1].close
+
+    if last_h > prev_h and last_l > prev_l:
+        return ("BULLISH", "BOS" if last_close >= prev_h else "NONE")
+    if last_h < prev_h and last_l < prev_l:
+        return ("BEARISH", "BOS" if last_close <= prev_l else "NONE")
+    if last_close > highs[-1][1]:
+        return ("BULLISH", "CHOCH")
+    if last_close < lows[-1][1]:
+        return ("BEARISH", "CHOCH")
+    return ("SIDEWAYS", "NONE")
 
 
-def find_fvg_after_index(
-    candles_1h: List[Candle],
-    side: str,
-    start_idx: int,
-    lookback: int = 20,
-) -> Optional[Tuple[float, float, int]]:
-    begin = max(start_idx + 2, 2)
-    end = len(candles_1h)
-    if begin >= end:
-        return None
-    search_start = max(begin, end - lookback)
-    for i in range(end - 1, search_start - 1, -1):
-        c1, c3 = candles_1h[i - 2], candles_1h[i]
+def is_zone_mitigated(candles: List[Candle], start_idx: int, side: str, low: float, high: float) -> bool:
+    for c in candles[start_idx + 1 :]:
+        if side == "LONG" and c.close < low:
+            return True
+        if side == "SHORT" and c.close > high:
+            return True
+    return False
+
+
+def extract_4h_zones(candles: List[Candle], side: str, lookback: int = 30) -> List[Zone]:
+    zones: List[Zone] = []
+    if len(candles) < 15:
+        return zones
+
+    start = max(2, len(candles) - lookback)
+
+    for i in range(len(candles) - 1, start - 1, -1):
+        c1, c3 = candles[i - 2], candles[i]
         if side == "LONG" and c3.low > c1.high:
-            return (c1.high, c3.low, i)
+            if not is_zone_mitigated(candles, i, "LONG", c1.high, c3.low):
+                zones.append(Zone("FVG", "BULLISH", c1.high, c3.low, (c1.high + c3.low) / 2.0, i))
+                break
         if side == "SHORT" and c3.high < c1.low:
-            return (c3.high, c1.low, i)
-    return None
+            if not is_zone_mitigated(candles, i, "SHORT", c3.high, c1.low):
+                zones.append(Zone("FVG", "BEARISH", c3.high, c1.low, (c3.high + c1.low) / 2.0, i))
+                break
+
+    ranges = [max(c.high - c.low, 1e-9) for c in candles]
+    for i in range(len(candles) - 2, start, -1):
+        avg_range = sum(ranges[max(0, i - 10) : i]) / max(1, min(10, i))
+        imp = candles[i]
+        prev = candles[i - 1]
+        if (imp.high - imp.low) >= 1.8 * avg_range:
+            if side == "LONG" and imp.close > imp.open and prev.close < prev.open:
+                if not is_zone_mitigated(candles, i, "LONG", prev.low, prev.high):
+                    zones.append(Zone("OB", "BULLISH", prev.low, prev.high, (prev.low + prev.high) / 2.0, i - 1))
+                    break
+            if side == "SHORT" and imp.close < imp.open and prev.close > prev.open:
+                if not is_zone_mitigated(candles, i, "SHORT", prev.low, prev.high):
+                    zones.append(Zone("OB", "BEARISH", prev.low, prev.high, (prev.low + prev.high) / 2.0, i - 1))
+                    break
+
+    return zones
 
 
-def detect_mss(
-    candles_1h: List[Candle],
-    side: str,
-    sweep_idx: int,
-    swing_lookback: int = 6,
-) -> Optional[int]:
-    if sweep_idx + 2 >= len(candles_1h):
-        return None
-    window = candles_1h[max(0, sweep_idx - swing_lookback) : sweep_idx]
-    if not window:
-        return None
+def has_liquidity_sweep(candles: List[Candle], side: str, lookback: int = 20) -> bool:
+    if len(candles) < lookback + 2:
+        return False
+    prev_window = candles[-(lookback + 1) : -1]
+    last = candles[-1]
     if side == "LONG":
-        swing_high = max(c.high for c in window)
-        for j in range(sweep_idx + 1, len(candles_1h)):
-            if candles_1h[j].close > swing_high:
-                return j
-    else:
-        swing_low = min(c.low for c in window)
-        for j in range(sweep_idx + 1, len(candles_1h)):
-            if candles_1h[j].close < swing_low:
-                return j
+        prev_low = min(c.low for c in prev_window)
+        return last.low < prev_low and last.close > prev_low
+    prev_high = max(c.high for c in prev_window)
+    return last.high > prev_high and last.close < prev_high
+
+
+def find_15m_retrace_candle(candles_15m: List[Candle], zone: Zone) -> Optional[Candle]:
+    if len(candles_15m) < RETRACE_LOOKBACK_15M + 1:
+        return None
+    window = candles_15m[-(RETRACE_LOOKBACK_15M + 1) : -1]
+    for c in reversed(window):
+        if c.low <= zone.high and c.high >= zone.low:
+            return c
     return None
 
 
-def evaluate_setup(
+def has_confirmation_candle(candles: List[Candle], side: str) -> bool:
+    if len(candles) < 2:
+        return False
+    last = candles[-1]
+    if side == "LONG":
+        return last.close > last.open and last.close >= candles[-2].open
+    return last.close < last.open and last.close <= candles[-2].open
+
+
+def is_valid_zone_entry(side: str, entry: float, zone: Zone) -> bool:
+    if not (zone.low <= entry <= zone.high):
+        return False
+    if zone.kind != "FVG" or not REQUIRE_FVG_CE_ENTRY:
+        return True
+    return (entry <= zone.mid_50) if side == "LONG" else (entry >= zone.mid_50)
+
+
+def evaluate_crypto_smc(
     symbol: str,
     pair: str,
-    candles_1d: List[Candle],
-    candles_1h: List[Candle],
-    buffer_pct: float = 0.0005,
-    fvg_tolerance_ratio: float = 0.15,
-) -> Optional[Signal]:
-    c1d = normalize_candles(candles_1d)
-    c1h = normalize_candles(candles_1h)
-    if not c1d or not c1h:
+    htf_candles: List[Candle],
+    ltf_candles: List[Candle],
+    htf_res: str,
+    ltf_res: str,
+    buffer_pct: float = 0.001,
+) -> Optional[CryptoSignal]:
+    htf = normalize_candles(htf_candles)
+    ltf = normalize_candles(ltf_candles)
+    trend, event = detect_structure_and_event(htf)
+    if trend == "SIDEWAYS" or event == "NONE":
         return None
 
-    anchor = get_anchor_1d_range(c1d, c1h[-1].ts)
-    if not anchor:
+    side = "LONG" if trend == "BULLISH" else "SHORT"
+    if not has_confirmation_candle(ltf, side):
         return None
 
-    post_anchor_indices = [i for i, c in enumerate(c1h) if c.ts > anchor.ts]
-    if not post_anchor_indices:
-        return None
+    entry = ltf[-1].close
+    sweep = has_liquidity_sweep(htf, side)
+    zones = extract_4h_zones(htf, side)
 
-    for i in reversed(post_anchor_indices):
-        c = c1h[i]
-        sweep_side: Optional[str] = None
-        sweep_extreme: Optional[float] = None
-
-        if c.low < anchor.low and c.close >= anchor.low:
-            sweep_side = "LONG"
-            sweep_extreme = c.low
-        elif c.high > anchor.high and c.close <= anchor.high:
-            sweep_side = "SHORT"
-            sweep_extreme = c.high
-
-        if not sweep_side or sweep_extreme is None:
+    for zone in zones:
+        retrace_candle = find_15m_retrace_candle(ltf, zone)
+        if not retrace_candle:
+            continue
+        if not is_valid_zone_entry(side, entry, zone):
             continue
 
-        mss_idx = detect_mss(c1h, sweep_side, i)
-        if mss_idx is None:
-            continue
-
-        fvg = find_fvg_after_index(c1h, sweep_side, start_idx=mss_idx)
-        if not fvg:
-            continue
-
-        fvg_low, fvg_high, _ = fvg
-        fvg_span = max(fvg_high - fvg_low, 0.0)
-        tol = fvg_span * fvg_tolerance_ratio
-        current = c1h[-1]
-
-        if not ((fvg_low - tol) <= current.close <= (fvg_high + tol)):
-            continue
-
-        entry = current.close
-        if sweep_side == "LONG":
-            sl = sweep_extreme * (1 - buffer_pct)
+        if side == "LONG":
+            sl = zone.low * (1 - buffer_pct)
             risk = entry - sl
             if risk <= 0:
                 continue
-            tp_1_2 = entry + 2 * risk
-            tp_1_3 = entry + 3 * risk
+            tp_1, tp_2 = entry + 2 * risk, entry + 3 * risk
         else:
-            sl = sweep_extreme * (1 + buffer_pct)
+            sl = zone.high * (1 + buffer_pct)
             risk = sl - entry
             if risk <= 0:
                 continue
-            tp_1_2 = entry - 2 * risk
-            tp_1_3 = entry - 3 * risk
+            tp_1, tp_2 = entry - 2 * risk, entry - 3 * risk
 
-        return Signal(
+        confluence = f"LIQUIDITY_SWEEP_{zone.kind}" if sweep else zone.kind
+        return CryptoSignal(
             symbol=symbol,
             pair=pair,
-            side=sweep_side,
-            anchor_ts=anchor.ts,
-            anchor_high=anchor.high,
-            anchor_low=anchor.low,
-            sweep_extreme=sweep_extreme,
-            fvg_low=fvg_low,
-            fvg_high=fvg_high,
+            htf=htf_res,
+            ltf=ltf_res,
+            trend=trend,
+            structure_event=event,
+            confluence=confluence,
+            side=side,
+            zone_low=zone.low,
+            zone_high=zone.high,
+            mid_50=zone.mid_50,
+            retrace_ts=retrace_candle.ts,
             entry=entry,
             sl=sl,
-            tp_1_2=tp_1_2,
-            tp_1_3=tp_1_3,
+            tp_1=tp_1,
+            tp_2=tp_2,
+            ts=ltf[-1].ts,
         )
 
     return None
 
 
-def format_coin_label(symbol: str) -> str:
-    return f"{symbol[:-4]}/{symbol[-4:]}" if symbol.endswith("USDT") else symbol
+def load_json_dict(path: str) -> Dict:
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
-def build_entry_message(sig: Signal) -> str:
-    coin = format_coin_label(sig.symbol)
+def save_json_dict(path: str, data: Dict) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+def build_entry_message(sig: CryptoSignal) -> str:
     return (
         f"🤖 Bot: {BOT_NAME}\n"
         f"👤 User: {OWNER_NAME}\n"
         f"📄 Source: {SCRIPT_NAME}\n"
-        f"🚀 NEW 1D/1H SMC PAPER TRADE ENTRY\n"
-        f"Coin: {coin} (1h)\n"
-        f"Anchor 1D UTC: {sig.anchor_ts.strftime('%Y-%m-%d %H:%M')}\n"
-        f"Side: {sig.side} | FVG: {sig.fvg_low:.6f} - {sig.fvg_high:.6f}\n"
+        f"📊 {sig.trend} {sig.structure_event} + {sig.confluence}\n"
+        f"Asset: {sig.symbol} ({sig.htf}/{sig.ltf})\n"
+        f"Side: {sig.side} | Zone: {sig.zone_low:.6f} - {sig.zone_high:.6f} (50%: {sig.mid_50:.6f})\n"
+        f"15m Retrace UTC: {sig.retrace_ts.strftime('%Y-%m-%d %H:%M')}\n"
         f"Entry: {sig.entry:.6f}\n"
-        f"Target 1 (T1): {sig.tp_1_2:.6f}\n"
-        f"Target 2 (T2): {sig.tp_1_3:.6f}\n"
-        f"Stop Loss (SL): {sig.sl:.6f}"
+        f"SL (Assumed): {sig.sl:.6f}\n"
+        f"TP1 (Assumed 1:2): {sig.tp_1:.6f}\n"
+        f"TP2 (Assumed 1:3): {sig.tp_2:.6f}"
     )
 
 
-def generate_trade_chart(sig: Signal, candles_1h: List[Candle], out_path: str = "smc_trade_chart.png") -> str:
-    recent = normalize_candles(candles_1h)[-60:]
-
+def generate_trade_chart(sig: CryptoSignal, candles: List[Candle], out_path: str) -> str:
+    recent = normalize_candles(candles)[-60:]
     plt.style.use("dark_background")
     fig, ax = plt.subplots(figsize=(9.5, 4.8), dpi=130)
-
     for i, c in enumerate(recent):
         color = "#26a69a" if c.close >= c.open else "#ef5350"
         ax.plot([i, i], [c.low, c.high], color=color, linewidth=1)
         body_low = min(c.open, c.close)
         body_h = max(abs(c.close - c.open), (c.high - c.low) * 0.05)
         ax.add_patch(plt.Rectangle((i - 0.35, body_low), 0.7, body_h, color=color, alpha=0.9))
-
-    ax.axhspan(sig.fvg_low, sig.fvg_high, color="#ffca28", alpha=0.18, label="FVG Zone")
+    ax.axhspan(sig.zone_low, sig.zone_high, color="#ffca28", alpha=0.18, label="OB / FVG Zone")
+    ax.axhline(sig.mid_50, linestyle=":", linewidth=1.0, color="#ffca28", label=f"50% CE: {sig.mid_50:.6f}")
     ax.axhline(sig.entry, linestyle="--", linewidth=1.2, label=f"Entry: {sig.entry:.6f}")
-    ax.axhline(sig.tp_1_2, linestyle=":", linewidth=1.2, label=f"T1 (1:2): {sig.tp_1_2:.6f}")
-    ax.axhline(sig.tp_1_3, linestyle="-.", linewidth=1.2, label=f"T2 (1:3): {sig.tp_1_3:.6f}")
+    ax.axhline(sig.tp_1, linestyle=":", linewidth=1.2, label=f"TP1: {sig.tp_1:.6f}")
+    ax.axhline(sig.tp_2, linestyle="-.", linewidth=1.2, label=f"TP2: {sig.tp_2:.6f}")
     ax.axhline(sig.sl, linestyle="--", linewidth=1.2, color="#ef5350", label=f"SL: {sig.sl:.6f}")
-
-    ax.set_title(f"{BOT_NAME} | {sig.symbol} (1H) - {sig.side}", fontsize=10)
+    ax.set_title(f"{BOT_NAME} | {sig.symbol} ({sig.htf}/{sig.ltf}) | {sig.structure_event} + {sig.confluence}", fontsize=9.5)
     ax.legend(loc="upper left", fontsize=8)
     fig.tight_layout()
     fig.savefig(out_path)
@@ -334,21 +519,26 @@ def send_telegram_alert(text: str, image_path: Optional[str] = None) -> None:
     chat_id = os.getenv("TELEGRAM_CHAT_ID") or DEFAULT_TELEGRAM_CHAT_ID
     if not token or not chat_id:
         return
-
     if image_path and os.path.exists(image_path):
         try:
+            caption = text[:1024]
             with open(image_path, "rb") as f:
                 resp = requests.post(
                     f"https://api.telegram.org/bot{token}/sendPhoto",
-                    data={"chat_id": chat_id, "caption": text[:1024]},
+                    data={"chat_id": chat_id, "caption": caption},
                     files={"photo": f},
                     timeout=20,
                 )
             resp.raise_for_status()
+            if len(text) > 1024:
+                requests.post(
+                    f"https://api.telegram.org/bot{token}/sendMessage",
+                    json={"chat_id": chat_id, "text": text[1024:]},
+                    timeout=15,
+                )
             return
         except Exception:
             pass
-
     resp = requests.post(
         f"https://api.telegram.org/bot{token}/sendMessage",
         json={"chat_id": chat_id, "text": text},
@@ -357,22 +547,88 @@ def send_telegram_alert(text: str, image_path: Optional[str] = None) -> None:
     resp.raise_for_status()
 
 
+def process_paper_trades(trades: Dict[str, Dict], latest_candles: Dict[str, List[Candle]]) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for tid, t in trades.items():
+        status = t.get("status")
+        if status in ("SEALED_T2", "SEALED_SL"):
+            continue
+        candles = latest_candles.get(t["symbol"])
+        if not candles:
+            continue
+        last = candles[-1]
+        side = t["side"]
+        if side == "LONG":
+            if last.low <= t["sl"]:
+                t["status"] = "SEALED_SL"
+                t["updated_at"] = now_iso
+                send_telegram_alert(f"🛑 [{BOT_NAME}] {t['symbol']} LONG SEALED_SL @ {t['sl']:.6f}")
+            elif last.high >= t["tp_2"]:
+                t["status"] = "SEALED_T2"
+                t["updated_at"] = now_iso
+                send_telegram_alert(f"🏆 [{BOT_NAME}] {t['symbol']} LONG SEALED_T2 @ {t['tp_2']:.6f}")
+            elif status == "OPEN" and last.high >= t["tp_1"]:
+                t["status"] = "T1_HIT"
+                t["updated_at"] = now_iso
+                send_telegram_alert(f"🎯 [{BOT_NAME}] {t['symbol']} LONG T1_HIT @ {t['tp_1']:.6f}")
+        else:
+            if last.high >= t["sl"]:
+                t["status"] = "SEALED_SL"
+                t["updated_at"] = now_iso
+                send_telegram_alert(f"🛑 [{BOT_NAME}] {t['symbol']} SHORT SEALED_SL @ {t['sl']:.6f}")
+            elif last.low <= t["tp_2"]:
+                t["status"] = "SEALED_T2"
+                t["updated_at"] = now_iso
+                send_telegram_alert(f"🏆 [{BOT_NAME}] {t['symbol']} SHORT SEALED_T2 @ {t['tp_2']:.6f}")
+            elif status == "OPEN" and last.low <= t["tp_1"]:
+                t["status"] = "T1_HIT"
+                t["updated_at"] = now_iso
+                send_telegram_alert(f"🎯 [{BOT_NAME}] {t['symbol']} SHORT T1_HIT @ {t['tp_1']:.6f}")
+
+
 def main() -> None:
+    state = load_json_dict(STATE_FILE)
+    paper_trades = load_json_dict(PAPER_TRADES_FILE)
+    latest_ltf: Dict[str, List[Candle]] = {}
     found = False
-    for symbol, pair in WATCHLIST_PAIRS.items():
+
+    for symbol, pair in ALL_WATCHLIST_PAIRS.items():
         chart_path = f"chart_{symbol}.png"
         try:
-            candles_1d = fetch_candles(pair, "1d", limit=120)
-            candles_1h = fetch_candles(pair, "1h", limit=300)
-            sig = evaluate_setup(symbol, pair, candles_1d, candles_1h)
-            if not sig:
+            htf = fetch_crypto_candles(pair, CRYPTO_HTF_RESOLUTION, limit=250)
+            ltf = fetch_crypto_candles(pair, CRYPTO_LTF_RESOLUTION, limit=200)
+            if not htf or not ltf:
+                continue
+            latest_ltf[symbol] = ltf
+
+            sig = evaluate_crypto_smc(symbol, pair, htf, ltf, CRYPTO_HTF_RESOLUTION, CRYPTO_LTF_RESOLUTION)
+            if not sig or sig.dedup_key in state:
                 continue
 
             found = True
             msg = build_entry_message(sig)
-            generate_trade_chart(sig, candles_1h, chart_path)
+            generate_trade_chart(sig, ltf, chart_path)
             print(msg)
             send_telegram_alert(msg, chart_path)
+
+            now_iso = datetime.now(timezone.utc).isoformat()
+            state[sig.dedup_key] = now_iso
+            trade_id = f"{symbol}_{int(sig.ts.timestamp())}"
+            if trade_id not in paper_trades:
+                pt = PaperTrade(
+                    trade_id=trade_id,
+                    symbol=symbol,
+                    side=sig.side,
+                    confluence=sig.confluence,
+                    entry=sig.entry,
+                    sl=sig.sl,
+                    tp_1=sig.tp_1,
+                    tp_2=sig.tp_2,
+                    status="OPEN",
+                    opened_at=now_iso,
+                    updated_at=now_iso,
+                )
+                paper_trades[trade_id] = asdict(pt)
         except Exception as exc:
             print(f"[{BOT_NAME}] [SKIP] {symbol} ({pair}): {exc}")
         finally:
@@ -382,8 +638,12 @@ def main() -> None:
                 except OSError:
                     pass
 
+    process_paper_trades(paper_trades, latest_ltf)
+    save_json_dict(STATE_FILE, state)
+    save_json_dict(PAPER_TRADES_FILE, paper_trades)
+
     if not found:
-        print(f"[{BOT_NAME}] Watchlist में किसी भी कॉइन पर वैलिड 1D Sweep + 1H MSS + FVG सेटअप नहीं मिला।")
+        print(f"[{BOT_NAME}] Watchlist में कोई नया वैलिड Structure + OB/FVG सेटअप नहीं मिला।")
 
 
 if __name__ == "__main__":
