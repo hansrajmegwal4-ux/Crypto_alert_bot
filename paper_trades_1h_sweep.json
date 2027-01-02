@@ -1630,5 +1630,22 @@
     "t1_notified": true,
     "t2_notified": true,
     "sl_notified": false
+  },
+  {
+    "trade_id": "LTC/USDT_1h_2027-01-02 02:01 UTC",
+    "symbol": "LTC/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 38.77,
+    "stop_loss": 38.353139999999996,
+    "target_1": 39.645,
+    "target_2": 40.84,
+    "confluence_score": 3,
+    "opened_at": "2027-01-02 02:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
