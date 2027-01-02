@@ -1,10 +1,6 @@
 name: 1H SMC NY-Open Multi-Coin Bot
 
 on:
-  schedule:
-    - cron: "0 * * * *"
-    - cron: "30 13 * * *"
-    - cron: "30 14 * * *"
   workflow_dispatch:
     inputs:
       test_alert:
@@ -20,7 +16,6 @@ jobs:
   run-bot:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,7 +31,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt matplotlib
 
-      - name: Run 1H SMC Bot
+      - name: Run SMC Bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
