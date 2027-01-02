@@ -1647,5 +1647,22 @@
     "t1_notified": false,
     "t2_notified": false,
     "sl_notified": true
+  },
+  {
+    "trade_id": "BTC/USDT_1h_2027-01-02 16:01 UTC",
+    "symbol": "BTC/USDT",
+    "timeframe": "1h",
+    "direction": "LONG",
+    "entry_price": 46929.09,
+    "stop_loss": 46007.809980000005,
+    "target_1": 48311.01002999998,
+    "target_2": 49692.93005999997,
+    "confluence_score": 3,
+    "opened_at": "2027-01-02 16:01 UTC",
+    "status": "OPEN",
+    "closed_at": null,
+    "t1_notified": false,
+    "t2_notified": false,
+    "sl_notified": false
   }
 ]
